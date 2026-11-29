@@ -8,7 +8,7 @@ import {
 import { PlayerSearchItem } from '../../clients/analytics-api/analytics-api.types';
 import { formatCompare } from '../formatters/compare.formatter';
 import { playerLabel } from '../formatters/watch.formatter';
-import { COMPARE_USAGE, MAX_PLAYERS, MIN_PLAYERS, parseCompareNames } from './compare.args';
+import { COMPARE_USAGE, MAX_PLAYERS, MIN_PLAYERS, parseCompareNames } from '../args/compare.args';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
 
 const SEARCH_LIMIT = 5;
