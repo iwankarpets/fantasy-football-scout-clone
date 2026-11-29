@@ -8,7 +8,7 @@ import {
 import { formatTop } from '../formatters/top.formatter';
 import { escapeHtml } from '../formatters/text';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
-import { parseTopArgs, TOP_USAGE } from './top.args';
+import { parseTopArgs, TOP_USAGE } from '../args/top.args';
 
 @Injectable()
 export class TopCommand implements BotCommand {
