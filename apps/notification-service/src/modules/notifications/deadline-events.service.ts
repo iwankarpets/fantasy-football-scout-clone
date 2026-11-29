@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { ParsedEvent } from '@app/messaging';
 import { NotificationsRepository } from './notifications.repository';
-import { GAMWEEK_DEADLINE_APPROACHING } from '@app/contracts';
+import { GAMEWEEK_DEADLINE_APPROACHING } from '@app/contracts';
 
 @Injectable()
 export class DeadlineEventsService {
@@ -11,7 +11,7 @@ export class DeadlineEventsService {
   constructor(private readonly notifications: NotificationsRepository) {}
 
   async apply(event: ParsedEvent, manager: EntityManager): Promise<void> {
-    if (event.type !== GAMWEEK_DEADLINE_APPROACHING) {
+    if (event.type !== GAMEWEEK_DEADLINE_APPROACHING) {
       return;
     }
     const data = event.data;

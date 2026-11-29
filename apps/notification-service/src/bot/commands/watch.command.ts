@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Bot, Context, InlineKeyboard } from 'grammy';
-import { User } from 'grammy/types';
+import type { User } from 'grammy/types';
 import { BotCommand } from './bot-command.interface';
 import { AnalyticsApiClient } from '../../clients/analytics-api/analytics-api.client';
 import { PlayerSearchItem } from '../../clients/analytics-api/analytics-api.types';
 import { UserApiClient } from '../../clients/user-api/user-api.client';
 import { playerLabel } from '../formatters/watch.formatter';
+import { editMessageSafe } from '../utils/edit-message';
 
 const SEARCH_LIMIT = 5;
 const MIN_QUERY_LENGTH = 2;
@@ -64,7 +65,7 @@ export class WatchCommand implements BotCommand {
   }
 
   private async onCommand(ctx: Context, from: User, query: string): Promise<void> {
-    const userId = await this.resolveUserId(from);
+    const userId = await this.userApi.resolveUserId(from);
 
     if (query === '' || query.toLowerCase() === 'list') {
       const view = await this.renderList(userId);
@@ -100,14 +101,15 @@ export class WatchCommand implements BotCommand {
     action: 'add' | 'rm',
     playerId: number,
   ): Promise<void> {
-    const userId = await this.resolveUserId(from);
+    const userId = await this.userApi.resolveUserId(from);
 
     if (action === 'add') {
       const { changed } = await this.userApi.addToWatchlist(userId, playerId);
       const [p] = await this.analytics
         .playersByIds([playerId])
         .catch(() => [] as PlayerSearchItem[]);
-      await ctx.editMessageText(
+      await editMessageSafe(
+        ctx,
         `${changed ? '✅ Слежу за игроком' : 'ℹ️ Уже слежу за игроком'}: ${p ? playerLabel(p) : `#${playerId}`}`,
       );
       return;
@@ -115,7 +117,7 @@ export class WatchCommand implements BotCommand {
 
     await this.userApi.removeFromWatchlist(userId, playerId);
     const view = await this.renderList(userId);
-    await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
+    await editMessageSafe(ctx, view.text, view.keyboard);
   }
 
   private async renderList(userId: string): Promise<Rendered> {
@@ -144,15 +146,5 @@ export class WatchCommand implements BotCommand {
       text: `Список наблюдения (${ids.length}):\n${lines.join('\n')}\n\nНажми на кнопку, чтобы убрать игрока.`,
       keyboard: kb,
     };
-  }
-
-  private async resolveUserId(from: User): Promise<string> {
-    // TODO: если для /settings у тебя уже есть такой хелпер, используй его
-    const res = await this.userApi.start({
-      telegram_id: from.id,
-      username: from.username ?? null,
-      language: from.language_code ?? null,
-    });
-    return res.user.id;
   }
 }

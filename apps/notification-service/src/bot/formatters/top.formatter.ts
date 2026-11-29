@@ -3,12 +3,12 @@ import { cut, escapeHtml } from './text';
 
 export const METRIC_LABELS: Record<TopMetric, string> = {
   score: 'рейтинг',
-  form_3: 'форма за 3 тура',
-  form_5: 'форма за 5 туров',
-  avg_minutes_5: 'средние минуты (5 туров)',
+  form_3: 'форма за 3 матча',
+  form_5: 'форма за 5 матчей',
+  avg_minutes_5: 'средние минуты (5 матчей)',
   minutes_reliability: 'надёжность минут',
   points_per_million: 'очки на миллион',
-  xgi_per90_5: 'xGI на 90 (5 туров)',
+  xgi_per90_5: 'xGI на 90 (5 матчей)',
   ownership_trend: 'тренд владения',
 };
 
@@ -16,12 +16,11 @@ export const METRIC_LABELS: Record<TopMetric, string> = {
 const STATUS_MARK: Record<string, string> = { a: ' ', d: '!', i: 'X', s: 'X', u: 'X' };
 
 function formatValue(metric: TopMetric, v: number): string {
-  // TODO: проверь, что minutes_reliability хранится долей 0..1
   if (metric === 'minutes_reliability') {
     return `${Math.round(v * 100)}%`;
   }
   if (metric === 'ownership_trend') {
-    return (v > 0 ? '+' : '') + v.toFixed(2);
+    return `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
   }
   return v.toFixed(2);
 }
@@ -44,7 +43,7 @@ export function formatTop(res: PlayerTopResponse): string {
   });
 
   const pos = res.position ? ` ${res.position}` : '';
-  const title = `Топ${pos}: ${METRIC_LABELS[res.metric]}, данные на тур ${res.gameweek}`;
+  const title = `Топ${pos}: ${METRIC_LABELS[res.metric]}, по итогам тура ${res.gameweek}`;
   const legend = '! сомнителен, X не сыграет';
   return `<b>${escapeHtml(title)}</b>\n<pre>${escapeHtml([header, ...lines].join('\n'))}</pre>\n${escapeHtml(legend)}`;
 }

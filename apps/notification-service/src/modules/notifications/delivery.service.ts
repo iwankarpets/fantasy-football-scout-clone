@@ -1,8 +1,9 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { GrammyError } from 'grammy';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { formatNotification, toNotificationEvent } from './message-formatter';
 import { TelegramSender } from './telegram-sender';
+import { ReportMessageBuilder } from './report-message.builder';
 
 const INTERVAL_MS = 2000;
 const BATCH_SIZE = 20;
@@ -19,6 +20,11 @@ interface Row {
   timezone: string;
 }
 
+interface OutgoingMessage {
+  text: string;
+  parseMode?: 'HTML';
+}
+
 @Injectable()
 export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(DeliveryService.name);
@@ -28,6 +34,7 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
   constructor(
     private readonly dataSource: DataSource,
     private readonly sender: TelegramSender,
+    private readonly reportMessage: ReportMessageBuilder,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -76,13 +83,12 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
 
       for (const row of rows) {
         try {
-          const event = toNotificationEvent(row.type, row.payload);
-          if (!event) {
-            this.logger.warn(`Unknown notification type "${row.type}" (id ${row.id})`);
-          }
-          const text = event ? formatNotification(event, row.timezone) : 'New notification';
-
-          await this.sender.send(Number(row.telegram_chat_id), text);
+          const { text, parseMode } = await this.buildMessage(row);
+          await this.sender.send(
+            Number(row.telegram_chat_id),
+            text,
+            parseMode ? { parseMode } : undefined,
+          );
           await manager.query(
             `UPDATE notifications SET status = 'sent', sent_at = now(), attempts = attempts + 1 WHERE id = $1`,
             [row.id],
@@ -96,11 +102,20 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
     });
   }
 
-  private async handleError(
-    row: Row,
-    e: Error,
-    manager: import('typeorm').EntityManager,
-  ): Promise<void> {
+  /** Разбор тура берётся у Analytics в момент отправки; остальные типы форматируются по payload. */
+  private async buildMessage(row: Row): Promise<OutgoingMessage> {
+    if (row.type === 'report') {
+      return this.reportMessage.build();
+    }
+
+    const event = toNotificationEvent(row.type, row.payload);
+    if (!event) {
+      this.logger.warn(`Unknown notification type "${row.type}" (id ${row.id})`);
+    }
+    return { text: event ? formatNotification(event, row.timezone) : 'New notification' };
+  }
+
+  private async handleError(row: Row, e: Error, manager: EntityManager): Promise<void> {
     // 403: User blocked the bot. Stop sending messages to this user.
     if (e instanceof GrammyError && e.error_code === 403) {
       this.logger.warn(`User ${row.user_id} blocked the bot, deactivating`);

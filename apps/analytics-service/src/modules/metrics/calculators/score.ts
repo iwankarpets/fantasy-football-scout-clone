@@ -31,6 +31,8 @@ export const WEIGHTS: Record<PositionCode, Record<Component, number>> = {
 
 const COMPONENTS = Object.keys(WEIGHTS.MID) as Component[];
 
+export const MIN_RELIABILITY_FOR_SCORE = 0.4;
+
 /** Перцентиль значения среди values (0..1), равные значения делят место пополам. */
 function percentRank(value: number, values: readonly number[]): number {
   const less = values.filter((v) => v < value).length;
@@ -46,7 +48,9 @@ function percentRank(value: number, values: readonly number[]): number {
  * рейтинга и не участвуют в сравнении.
  */
 export function computeScores(inputs: readonly ScoreInput[]): ScoreResult[] {
-  const eligible = inputs.filter((p) => p.form5 !== null);
+  const eligible = inputs.filter(
+    (p) => p.form5 !== null && (p.minutesReliability ?? 0) >= MIN_RELIABILITY_FOR_SCORE,
+  );
   const results = new Map<number, ScoreResult>(
     inputs.map((p) => [p.playerId, { playerId: p.playerId, score: null, positionRank: null }]),
   );

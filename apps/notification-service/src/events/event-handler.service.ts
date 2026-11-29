@@ -5,6 +5,7 @@ import { PlayerEventsService } from '../modules/notifications/player-events.serv
 import { UserSyncService } from '../modules/recipients/user-sync.service';
 import { ProcessedEventsRepository } from './processed-events.repository';
 import { DeadlineEventsService } from '../modules/notifications/deadline-events.service';
+import { ReportEventsService } from '../modules/notifications/report-events.service';
 
 /** Одна транзакция на событие: отметка в processed_events + действие. */
 @Injectable()
@@ -17,6 +18,7 @@ export class EventHandler {
     private readonly userSync: UserSyncService,
     private readonly playerEvents: PlayerEventsService,
     private readonly deadlineEvents: DeadlineEventsService,
+    private readonly reportEvents: ReportEventsService,
   ) {}
 
   async handle(event: ParsedEvent): Promise<void> {
@@ -30,6 +32,8 @@ export class EventHandler {
         await this.userSync.apply(event, m);
       } else if (event.type.startsWith('gameweek.')) {
         await this.deadlineEvents.apply(event, m);
+      } else if (event.type.startsWith('report.')) {
+        await this.reportEvents.apply(event, m);
       } else {
         await this.playerEvents.apply(event, m);
       }

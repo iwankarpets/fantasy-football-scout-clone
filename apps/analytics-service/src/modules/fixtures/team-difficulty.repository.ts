@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FixtureLite, GameweekLite, TeamDifficultyRow } from './team-difficulty.calc';
+import { FixtureLite, GameweekLite, TeamDifficultyRow } from './team-difficulty.interfaces';
 
 export interface TeamDifficultyItemDto {
   team_id: number;

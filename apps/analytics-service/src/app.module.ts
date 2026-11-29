@@ -5,6 +5,8 @@ import { MessagingModule } from '@app/messaging';
 import configuration from './config/configuration';
 import { SyncModule } from './modules/sync/sync.module';
 import { PlayersModule } from './modules/players/players.module';
+import { CompareModule } from './modules/compare/compare.module';
+import { ReportsModule } from './modules/report/reports.module';
 
 @Module({
   imports: [
@@ -34,6 +36,8 @@ import { PlayersModule } from './modules/players/players.module';
     }),
     PlayersModule,
     SyncModule,
+    CompareModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

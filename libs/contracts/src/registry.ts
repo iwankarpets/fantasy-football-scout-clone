@@ -8,6 +8,7 @@ import { GameweekFinishedV1 } from './events/gameweek-finished.v1';
 import { UserCreatedV1 } from './events/user-created.v1';
 import { UserWatchlistChangedV1 } from './events/user-watchlist-changed.v1';
 import { UserSettingsChangedV1 } from './events/user-settings-changed.v1';
+import { ReportReadyV1 } from './events/report-ready.v1';
 
 export const EVENT_DEFINITIONS = [
   SnapshotReadyV1,
@@ -18,6 +19,7 @@ export const EVENT_DEFINITIONS = [
   UserCreatedV1,
   UserSettingsChangedV1,
   UserWatchlistChangedV1,
+  ReportReadyV1,
 ] as const;
 
 export type EventType = (typeof EVENT_DEFINITIONS)[number]['type'];

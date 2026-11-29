@@ -57,6 +57,19 @@ export class UserApiClient {
     }
     return (await res.json()) as T;
   }
+
+  async resolveUserId(from: {
+    id: number;
+    username?: string;
+    language_code?: string;
+  }): Promise<string> {
+    const { user } = await this.start({
+      telegram_id: from.id,
+      username: from.username ?? null,
+      language: from.language_code ?? null,
+    });
+    return user.id;
+  }
 }
 
 export { SettingsView };

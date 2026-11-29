@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  CompareResponse,
   PlayerSearchItem,
   PlayerTopResponse,
+  StoredReport,
   TeamDifficultyItem,
   TopMetric,
   TopPosition,
@@ -11,6 +13,14 @@ import {
 // тот же заголовок, что у UserApiClient
 export const INTERNAL_KEY_HEADER = 'x-internal-key';
 const REQUEST_TIMEOUT_MS = 5000;
+
+type Query = Record<string, string | number | undefined>;
+type TopParams = {
+  metric?: TopMetric;
+  position?: TopPosition;
+  limit?: number;
+  gameweek?: number;
+};
 
 /** Сеть, таймаут или 5xx: сервис недоступен, можно ответить «попробуйте позже». */
 export class AnalyticsUnavailableError extends Error {}
@@ -38,12 +48,11 @@ export class AnalyticsApiClient {
     return this.get('/players/search', { q, limit });
   }
 
-  top(params: {
-    metric?: TopMetric;
-    position?: TopPosition;
-    limit?: number;
-    gameweek?: number;
-  }): Promise<PlayerTopResponse> {
+  playersByIds(ids: number[]): Promise<PlayerSearchItem[]> {
+    return this.get('/players/by-ids', { ids: ids.join(',') });
+  }
+
+  top(params: TopParams): Promise<PlayerTopResponse> {
     return this.get('/players/top', params);
   }
 
@@ -51,14 +60,23 @@ export class AnalyticsApiClient {
     return this.get('/fixtures/difficulty', { horizon });
   }
 
-  playersByIds(ids: number[]): Promise<PlayerSearchItem[]> {
-    return this.get('/players/by-ids', { ids: ids.join(',') });
+  latestReport(): Promise<StoredReport> {
+    return this.get('/reports/latest');
   }
 
-  private async get<T>(
-    path: string,
-    query: Record<string, string | number | undefined> = {},
-  ): Promise<T> {
+  compare(playerIds: number[]): Promise<CompareResponse> {
+    return this.post('/compare', { player_ids: playerIds });
+  }
+
+  private get<T>(path: string, query: Query = {}): Promise<T> {
+    return this.request<T>('GET', path, query);
+  }
+
+  private post<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>('POST', path, {}, body);
+  }
+
+  private async request<T>(method: string, path: string, query: Query, body?: unknown): Promise<T> {
     const url = new URL(path, this.baseUrl);
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined) {
@@ -66,10 +84,20 @@ export class AnalyticsApiClient {
       }
     }
 
+    const headers: Record<string, string> = {
+      [INTERNAL_KEY_HEADER]: this.apiKey,
+      accept: 'application/json',
+    };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
+
     let res: Response;
     try {
       res = await fetch(url, {
-        headers: { [INTERNAL_KEY_HEADER]: this.apiKey, accept: 'application/json' },
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (e) {

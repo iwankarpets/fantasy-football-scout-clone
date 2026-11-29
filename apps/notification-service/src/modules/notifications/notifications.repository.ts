@@ -54,4 +54,24 @@ export class NotificationsRepository {
     );
     return rows.length;
   }
+
+  async createReportNotifications(
+    p: { gameweek: number; payload: Record<string, unknown> },
+    manager: EntityManager,
+  ): Promise<number> {
+    const rows: unknown[] = await manager.query(
+      `INSERT INTO notifications (user_id, type, dedup_key, payload)
+     SELECT r.user_id,
+            'report'::varchar,
+            r.user_id::text || ':report:' || $1::int::text,
+            $2::jsonb
+       FROM recipients r
+      WHERE r.is_active = true
+        AND r.notify_report = true
+     ON CONFLICT (dedup_key) DO NOTHING
+     RETURNING id`,
+      [p.gameweek, JSON.stringify(p.payload)],
+    );
+    return rows.length;
+  }
 }

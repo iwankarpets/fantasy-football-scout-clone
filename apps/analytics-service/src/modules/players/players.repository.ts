@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { PlayerSearchItemDto } from './dto/player-search-item.dto';
-import { PlayerTopItemDto, Position, TopMetric } from './top-metrics';
+import { PlayerTopItemDto, Position, TopMetric, MIN_TOP_RELIABILITY } from './top-metrics';
 
 @Injectable()
 export class PlayersRepository {
@@ -70,9 +70,10 @@ export class PlayersRepository {
         AND ($2::text IS NULL OR et.singular_name_short = $2)
         AND p.status <> 'u'
         AND m.${metric} IS NOT NULL
+        AND COALESCE(m.minutes_reliability, 0) >= $4
       ORDER BY m.${metric} DESC, p.id
       LIMIT $3`,
-      [gameweek, position ?? null, limit],
+      [gameweek, position ?? null, limit, MIN_TOP_RELIABILITY],
     );
   }
 }

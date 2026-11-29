@@ -16,6 +16,8 @@ export type Position = (typeof POSITIONS)[number];
 export const DEFAULT_TOP_LIMIT = 10;
 export const MAX_TOP_LIMIT = 50;
 
+export const MIN_TOP_RELIABILITY = 0.4;
+
 export interface PlayerTopItemDto {
   id: number;
   web_name: string;
