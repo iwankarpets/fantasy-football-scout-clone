@@ -9,7 +9,7 @@ import { ReportsService } from './reports.service';
 @Controller()
 @UseGuards(InternalApiKeyGuard)
 export class ReportsController {
-  constructor(private readonly service: ReportsService) {}
+  constructor(private readonly reportsService: ReportsService) {}
 
   @Get('reports/latest')
   @ApiOperation({
@@ -18,12 +18,12 @@ export class ReportsController {
       'Generated on first request if it does not exist yet. 404 while metrics are not ready.',
   })
   latest(): Promise<StoredReport> {
-    return this.service.getLatest();
+    return this.reportsService.getLatest();
   }
 
   @Post('internal/reports/generate')
   @ApiOperation({ summary: 'Regenerate the report for the upcoming gameweek' })
   generate(): Promise<StoredReport> {
-    return this.service.generate();
+    return this.reportsService.generate();
   }
 }

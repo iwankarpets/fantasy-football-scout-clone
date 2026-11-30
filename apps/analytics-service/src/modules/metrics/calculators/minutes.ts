@@ -1,26 +1,23 @@
-import { MatchRecord, RECENT_WINDOW, recentMatches, roundTo, sum } from './types';
+import { FULL_MATCH_MINUTES, MatchRecord, RECENT_WINDOW, average, recentMatches } from './types';
 
-/** Средние минуты за последние n матчей команды, нули считаются. null без истории. */
+const lastMatches = (history: readonly MatchRecord[], matchCount: number): MatchRecord[] =>
+  recentMatches(history).slice(0, matchCount);
+
 export function calcAvgMinutes(
   history: readonly MatchRecord[],
-  n: number = RECENT_WINDOW,
+  matchCount: number = RECENT_WINDOW,
 ): number | null {
-  const recent = recentMatches(history).slice(0, n);
-  if (recent.length === 0) {
-    return null;
-  }
-  return roundTo(sum(recent.map((m) => m.minutes)) / recent.length);
+  return average(lastMatches(history, matchCount).map((match) => match.minutes));
 }
 
-/** Доля матчей из последних n, где игрок провёл не меньше threshold минут (0..1). */
 export function calcMinutesReliability(
   history: readonly MatchRecord[],
-  n: number = RECENT_WINDOW,
-  threshold = 60,
+  matchCount: number = RECENT_WINDOW,
+  minMinutes: number = FULL_MATCH_MINUTES,
 ): number | null {
-  const recent = recentMatches(history).slice(0, n);
-  if (recent.length === 0) {
-    return null;
-  }
-  return roundTo(recent.filter((m) => m.minutes >= threshold).length / recent.length);
+  const startedOrPlayedEnough = lastMatches(history, matchCount).map((match) =>
+    match.minutes >= minMinutes ? 1 : 0,
+  );
+
+  return average(startedOrPlayedEnough);
 }

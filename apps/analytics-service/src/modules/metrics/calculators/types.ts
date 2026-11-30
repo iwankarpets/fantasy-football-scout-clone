@@ -1,9 +1,3 @@
-/**
- * Одна строка истории игрока: один матч его команды.
- * Минуты 0 означают, что игрок в заявку попал, но не играл (или вообще не выходил).
- * Числа уже приведены к number: из Postgres numeric приходит строкой,
- * поэтому приведение делает слой доступа к данным, а не формулы.
- */
 export interface MatchRecord {
   round: number;
   fixture: number;
@@ -13,10 +7,8 @@ export interface MatchRecord {
   selected: number;
 }
 
-/** Окно по умолчанию для «последних матчей». */
 export const RECENT_WINDOW = 5;
 
-/** Матчи от свежих к старым. Внутри спаренного тура порядок по id матча. */
 export function recentMatches(history: readonly MatchRecord[]): MatchRecord[] {
   return [...history].sort((a, b) => b.round - a.round || b.fixture - a.fixture);
 }
@@ -29,3 +21,13 @@ export function roundTo(value: number, digits = 3): number {
   const k = 10 ** digits;
   return Math.round(value * k) / k;
 }
+
+export const FULL_MATCH_MINUTES = 60;
+
+export const average = (values: readonly number[]): number | null =>
+  values.length > 0 ? roundTo(sum(values) / values.length) : null;
+
+export const MINUTES_PER_MATCH = 90;
+
+export const lastMatches = (history: readonly MatchRecord[], matchCount: number): MatchRecord[] =>
+  recentMatches(history).slice(0, matchCount);

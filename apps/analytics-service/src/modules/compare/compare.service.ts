@@ -1,72 +1,61 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CompareRepository, CompareRow } from './compare.repository';
-import { ComparePlayerDto, CompareResponseDto } from './compare.types';
-
-export const MIN_COMPARE = 2;
-export const MAX_COMPARE = 4;
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { CompareRepository } from './compare.repository';
+import { ComparePlayerDto, CompareResponseDto, CompareRow } from './compare.types';
 
 @Injectable()
 export class CompareService {
-  constructor(private readonly repository: CompareRepository) {}
+  constructor(private readonly compareRepository: CompareRepository) {}
 
-  async compare(playerIds: unknown): Promise<CompareResponseDto> {
-    const ids = this.validate(playerIds);
+  async compare(playerIds: number[]): Promise<CompareResponseDto> {
+    const comparisonRows = await this.compareRepository.findRows(playerIds);
+    const rowByPlayerId = new Map(comparisonRows.map((row) => [row.id, row]));
 
-    const rows = await this.repository.findRows(ids);
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const unknown = ids.filter((id) => !byId.has(id));
-    if (unknown.length > 0) {
-      throw new NotFoundException(`Unknown player ids: ${unknown.join(', ')}`);
+    const missingPlayerIds = playerIds.filter((playerId) => !rowByPlayerId.has(playerId));
+    if (missingPlayerIds.length > 0) {
+      throw new NotFoundException(`Unknown player ids: ${missingPlayerIds.join(', ')}`);
     }
 
-    const players = ids.map((id) => this.toDto(byId.get(id)!));
+    const players = playerIds.map((playerId) =>
+      this.toComparePlayerDto(rowByPlayerId.get(playerId)!),
+    );
+    const uniquePositions = new Set(players.map((player) => player.position));
+    const rowWithMetrics = comparisonRows.find((row) => row.as_of_gameweek !== null);
+
     return {
-      gameweek: rows.find((r) => r.as_of_gameweek !== null)?.as_of_gameweek ?? null,
-      mixed_positions: new Set(players.map((p) => p.position)).size > 1,
+      gameweek: rowWithMetrics?.as_of_gameweek ?? null,
+      mixed_positions: uniquePositions.size > 1,
       players,
     };
   }
 
-  private validate(value: unknown): number[] {
-    if (!Array.isArray(value) || !value.every((v) => Number.isInteger(v) && v > 0)) {
-      throw new BadRequestException('player_ids must be an array of positive integers');
-    }
-    const ids = [...new Set(value as number[])];
-    if (ids.length < MIN_COMPARE || ids.length > MAX_COMPARE) {
-      throw new BadRequestException(
-        `player_ids must contain ${MIN_COMPARE} to ${MAX_COMPARE} different players`,
-      );
-    }
-    return ids;
-  }
+  private toComparePlayerDto(row: CompareRow): ComparePlayerDto {
+    const hasMetrics = row.as_of_gameweek !== null;
 
-  private toDto(r: CompareRow): ComparePlayerDto {
     return {
-      id: r.id,
-      web_name: r.web_name,
-      team_short_name: r.team_short_name,
-      position: r.position,
-      now_cost: r.now_cost,
-      status: r.status,
-      metrics:
-        r.as_of_gameweek === null
-          ? null
-          : {
-              form_3: r.form_3,
-              form_5: r.form_5,
-              avg_minutes_5: r.avg_minutes_5,
-              minutes_reliability: r.minutes_reliability,
-              points_per_million: r.points_per_million,
-              xgi_per90_5: r.xgi_per90_5,
-              ownership_trend: r.ownership_trend,
-              position_rank: r.position_rank,
-              score: r.score,
-            },
+      id: row.id,
+      web_name: row.web_name,
+      team_short_name: row.team_short_name,
+      position: row.position,
+      now_cost: row.now_cost,
+      status: row.status,
+      metrics: hasMetrics
+        ? {
+            form_3: row.form_3,
+            form_5: row.form_5,
+            avg_minutes_5: row.avg_minutes_5,
+            minutes_reliability: row.minutes_reliability,
+            points_per_million: row.points_per_million,
+            xgi_per90_5: row.xgi_per90_5,
+            ownership_trend: row.ownership_trend,
+            position_rank: row.position_rank,
+            score: row.score,
+          }
+        : null,
       fixtures: {
-        difficulty_3: r.difficulty_3,
-        difficulty_5: r.difficulty_5,
-        has_double_3: r.has_double_3,
-        has_blank_3: r.has_blank_3,
+        difficulty_3: row.difficulty_3,
+        difficulty_5: row.difficulty_5,
+        has_double_3: row.has_double_3,
+        has_blank_3: row.has_blank_3,
       },
     };
   }

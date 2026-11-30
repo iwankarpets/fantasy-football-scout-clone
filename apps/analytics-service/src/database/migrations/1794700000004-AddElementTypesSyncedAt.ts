@@ -1,9 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * bulkUpsert пишет synced_at во все таблицы-копии, а в element_types_read
- * этой колонки не было. Теперь она есть, как у остальных копий.
- */
 export class AddElementTypesSyncedAt1794700000004 implements MigrationInterface {
   name = 'AddElementTypesSyncedAt1794700000004';
 

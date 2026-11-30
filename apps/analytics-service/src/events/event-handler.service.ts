@@ -42,26 +42,25 @@ export class EventHandler {
         return;
       }
       const correlationId = event.correlation_id; // TODO: проверь имя поля в конверте
-      return this.inTransaction(event, async (m) => {
-        await this.reports.generateAndAnnounce(m, correlationId);
+      return this.inTransaction(event, async (manager) => {
+        await this.reports.generateAndAnnounce(manager, correlationId);
       });
     }
 
-    // player.* и gameweek.finished пока без реакции: подтверждаем, не засоряя processed_events
     this.logger.debug(`No handler for ${event.type}, ignored`);
   }
 
   private async inTransaction(
     event: ParsedEvent,
-    work: (m: EntityManager) => Promise<void>,
+    work: (manager: EntityManager) => Promise<void>,
   ): Promise<void> {
-    await this.dataSource.transaction(async (m) => {
-      const isNew = await this.processed.markProcessed(event.event_id, m);
+    await this.dataSource.transaction(async (manager) => {
+      const isNew = await this.processed.markProcessed(event.event_id, manager);
       if (!isNew) {
         this.logger.warn(`Duplicate ${event.type} ${event.event_id}, skipped`);
         return;
       }
-      await work(m);
+      await work(manager);
     });
   }
 }

@@ -9,7 +9,7 @@ import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 @Controller('internal/metrics')
 @UseGuards(InternalApiKeyGuard)
 export class MetricsController {
-  constructor(private readonly service: MetricsService) {}
+  constructor(private readonly metricsService: MetricsService) {}
 
   @Post('recalculate')
   @ApiOperation({
@@ -20,6 +20,6 @@ export class MetricsController {
       'Returns as_of_gameweek = null when there is no data yet.',
   })
   recalculate(): Promise<RecalculateResult> {
-    return this.service.recalculate();
+    return this.metricsService.recalculate();
   }
 }

@@ -5,7 +5,7 @@ import { MatchRecord } from './calculators/types';
 import { PlayerMetricsRow, PlayerSource } from './metrics.types';
 import { bulkUpsert, TableSpec } from '../sync/bulk.upsert';
 
-const PLAYER_METRICS: TableSpec = {
+const PLAYER_METRICS_TABLE: TableSpec = {
   table: 'player_metrics',
   pk: ['player_id', 'as_of_gameweek'],
   stampColumn: 'computed_at',
@@ -24,61 +24,67 @@ const PLAYER_METRICS: TableSpec = {
   ],
 };
 
+const XGI_AS_FLOAT_SQL = 'expected_goal_involvements::float8 AS expected_goal_involvements';
+
+type HistoryRow = MatchRecord & { element: number };
+
+function groupHistoryByPlayer(rows: readonly HistoryRow[]): Map<number, MatchRecord[]> {
+  const historyByPlayerId = new Map<number, MatchRecord[]>();
+
+  for (const { element: playerId, ...match } of rows) {
+    const playerHistory = historyByPlayerId.get(playerId);
+    if (playerHistory) {
+      playerHistory.push(match);
+    } else {
+      historyByPlayerId.set(playerId, [match]);
+    }
+  }
+
+  return historyByPlayerId;
+}
+
 @Injectable()
 export class MetricsRepository {
-  constructor(private readonly ds: DataSource) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  /**
-   * Тур, по который считаются метрики: последний завершённый, но не позже
-   * последнего тура, для которого уже загружена история игроков. Так метрики
-   * не считаются по недогруженным данным. null, если данных ещё нет.
-   */
-  async findAsOfGameweek(): Promise<number | null> {
-    const [row] = await this.ds.query(`
-      SELECT (SELECT max(id) FROM gameweeks_read WHERE finished) AS finished,
-             (SELECT max(round) FROM player_gameweek_stats_read) AS loaded
+  async findLatestComputableGameweek(): Promise<number | null> {
+    const [{ lastFinishedGameweek, lastLoadedRound }] = await this.dataSource.query(`
+      SELECT (SELECT max(id) FROM gameweeks_read WHERE finished) AS "lastFinishedGameweek",
+             (SELECT max(round) FROM player_gameweek_stats_read) AS "lastLoadedRound"
     `);
-    if (row.finished === null || row.loaded === null) {
+
+    if (lastFinishedGameweek === null || lastLoadedRound === null) {
       return null;
     }
-    return Math.min(row.finished, row.loaded);
+    return Math.min(lastFinishedGameweek, lastLoadedRound);
   }
 
   findPlayers(): Promise<PlayerSource[]> {
-    return this.ds.query(`
+    return this.dataSource.query(`
       SELECT p.id, et.singular_name_short AS position, p.now_cost, p.total_points
       FROM players_read p
       JOIN element_types_read et ON et.id = p.element_type
     `);
   }
 
-  /** История игроков до тура asOf включительно, сгруппированная по игроку. */
-  async findHistory(asOf: number): Promise<Map<number, MatchRecord[]>> {
-    // numeric приходит из pg строкой, поэтому xGI приводится к float8 прямо в запросе.
-    const rows: Array<MatchRecord & { element: number }> = await this.ds.query(
+  async findHistoryUpTo(gameweek: number): Promise<Map<number, MatchRecord[]>> {
+    const rows: HistoryRow[] = await this.dataSource.query(
       `
       SELECT element, round, fixture, minutes, total_points,
-             expected_goal_involvements::float8 AS expected_goal_involvements,
+             ${XGI_AS_FLOAT_SQL},
              selected
       FROM player_gameweek_stats_read
       WHERE round <= $1
     `,
-      [asOf],
+      [gameweek],
     );
 
-    const byPlayer = new Map<number, MatchRecord[]>();
-    for (const { element, ...match } of rows) {
-      const list = byPlayer.get(element);
-      if (list) {
-        list.push(match);
-      } else {
-        byPlayer.set(element, [match]);
-      }
-    }
-    return byPlayer;
+    return groupHistoryByPlayer(rows);
   }
 
   upsertMetrics(rows: readonly PlayerMetricsRow[]): Promise<number> {
-    return this.ds.transaction((m) => bulkUpsert(m, PLAYER_METRICS, rows));
+    return this.dataSource.transaction((manager) =>
+      bulkUpsert(manager, PLAYER_METRICS_TABLE, rows),
+    );
   }
 }

@@ -1,20 +1,19 @@
-import { MatchRecord, RECENT_WINDOW, recentMatches, roundTo, sum } from './types';
+import { MINUTES_PER_MATCH, MatchRecord, RECENT_WINDOW, lastMatches, roundTo, sum } from './types';
 
-/**
- * Ожидаемое участие в голах на 90 минут по последним n матчам.
- * Если суммарных минут меньше minMinutes, значение слишком шумное: null.
- * Нормирование на 90 минут нужно, чтобы игрок с полными матчами не выигрывал
- * у выходящего на замену только за счёт времени на поле.
- */
+const MIN_TOTAL_MINUTES_FOR_XGI = 90;
+
 export function calcXgiPer90(
   history: readonly MatchRecord[],
-  n: number = RECENT_WINDOW,
-  minMinutes = 90,
+  matchCount: number = RECENT_WINDOW,
+  minTotalMinutes: number = MIN_TOTAL_MINUTES_FOR_XGI,
 ): number | null {
-  const recent = recentMatches(history).slice(0, n);
-  const minutes = sum(recent.map((m) => m.minutes));
-  if (minutes < minMinutes) {
+  const matches = lastMatches(history, matchCount);
+
+  const totalMinutes = sum(matches.map((match) => match.minutes));
+  if (totalMinutes < minTotalMinutes) {
     return null;
   }
-  return roundTo((sum(recent.map((m) => m.expected_goal_involvements)) / minutes) * 90);
+
+  const totalXgi = sum(matches.map((match) => match.expected_goal_involvements));
+  return roundTo((totalXgi / totalMinutes) * MINUTES_PER_MATCH);
 }

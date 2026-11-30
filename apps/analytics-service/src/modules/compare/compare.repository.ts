@@ -1,36 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-
-export interface CompareRow {
-  id: number;
-  web_name: string;
-  team_short_name: string;
-  position: string;
-  now_cost: number;
-  status: string;
-  as_of_gameweek: number | null;
-  form_3: number | null;
-  form_5: number | null;
-  avg_minutes_5: number | null;
-  minutes_reliability: number | null;
-  points_per_million: number | null;
-  xgi_per90_5: number | null;
-  ownership_trend: number | null;
-  position_rank: number | null;
-  score: number | null;
-  difficulty_3: number | null;
-  difficulty_5: number | null;
-  has_double_3: boolean | null;
-  has_blank_3: boolean | null;
-}
+import { CompareRow } from './compare.types';
 
 @Injectable()
 export class CompareRepository {
-  constructor(private readonly ds: DataSource) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  /** Метрики берутся за последний рассчитанный тур, календарь за последний рассчитанный срез. */
   findRows(ids: number[]): Promise<CompareRow[]> {
-    return this.ds.query(
+    return this.dataSource.query(
       `SELECT p.id, p.web_name,
               t.short_name AS team_short_name,
               et.singular_name_short AS position,

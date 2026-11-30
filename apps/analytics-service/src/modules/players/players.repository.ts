@@ -5,16 +5,10 @@ import { PlayerTopItemDto, Position, TopMetric, MIN_TOP_RELIABILITY } from './to
 
 @Injectable()
 export class PlayersRepository {
-  constructor(private readonly ds: DataSource) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  /**
-   * Подходит игрок, если запрос похож на имя (триграммы), похож на отдельное
-   * слово имени или входит в него как подстрока. Лучшие совпадения первыми,
-   * при равенстве выше тот, у кого больше очков.
-   * Спецсимволы LIKE в запросе экранируются, чтобы «%» не искал всех.
-   */
   search(term: string, limit: number): Promise<PlayerSearchItemDto[]> {
-    return this.ds.query(
+    return this.dataSource.query(
       String.raw`
         WITH q AS (
           SELECT s.t AS term,
@@ -42,18 +36,19 @@ export class PlayersRepository {
   }
 
   async latestGameweek(): Promise<number | null> {
-    const rows = await this.ds.query('SELECT MAX(as_of_gameweek) AS gw FROM player_metrics');
+    const rows = await this.dataSource.query(
+      'SELECT MAX(as_of_gameweek) AS gw FROM player_metrics',
+    );
     return rows[0]?.gw ?? null;
   }
 
-  /** metric подставляется в SQL, поэтому сюда попадает только значение из белого списка TOP_METRICS. */
   top(
     metric: TopMetric,
     position: Position | undefined,
     limit: number,
     gameweek: number,
   ): Promise<PlayerTopItemDto[]> {
-    return this.ds.query(
+    return this.dataSource.query(
       `SELECT p.id, p.web_name,
             p.team AS team_id, t.short_name AS team_short_name,
             et.singular_name_short AS position,

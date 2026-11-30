@@ -20,8 +20,8 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
   private busy = false;
 
   constructor(
-    private readonly ds: DataSource,
-    private readonly rabbit: RabbitService,
+    private readonly dataSource: DataSource,
+    private readonly rabbitService: RabbitService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -53,8 +53,8 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Одна строка за транзакцию: отправили и сразу пометили. false, если отправлять нечего. */
   private publishNext(): Promise<boolean> {
-    return this.ds.transaction(async (m) => {
-      const rows: { id: string; payload: OutboxEnvelope }[] = await m.query(
+    return this.dataSource.transaction(async (manager) => {
+      const rows: { id: string; payload: OutboxEnvelope }[] = await manager.query(
         `SELECT id, payload
            FROM outbox_events
           WHERE published_at IS NULL
@@ -66,7 +66,7 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
         return false;
       }
 
-      await this.rabbit.publish(rows[0].payload);
+      await this.rabbitService.publish(rows[0].payload);
       await m.query('UPDATE outbox_events SET published_at = now() WHERE id = $1', [rows[0].id]);
       return true;
     });

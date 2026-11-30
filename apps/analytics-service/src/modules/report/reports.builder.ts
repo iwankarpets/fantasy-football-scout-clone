@@ -1,93 +1,113 @@
-import { ReportTeamFixture } from './reports.types';
-import { ReportPayload } from './reports.types';
-import { ReportPlayer } from './reports.types';
-import { ReportPosition } from './reports.types';
+import { ReportPayload, ReportPlayer, ReportPosition, ReportTeamFixture } from './reports.types';
 
 export const PICKS_PER_POSITION = 3;
 export const CAPTAIN_COUNT = 3;
 export const DIFFERENTIAL_COUNT = 5;
 export const AVOID_COUNT = 5;
-/** Дифференциал: владение ниже этого процента и рейтинг не ниже порога. */
-export const DIFFERENTIAL_MAX_OWNERSHIP = 10;
+export const DIFFERENTIAL_MAX_OWNERSHIP_PCT = 10;
 export const DIFFERENTIAL_MIN_SCORE = 60;
-/** «Избегать»: проблемные игроки, которых держит не меньше этого процента менеджеров. */
-export const AVOID_MIN_OWNERSHIP = 5;
-export const CALENDAR_EASIEST = 5;
-export const CALENDAR_HARDEST = 3;
+export const AVOID_MIN_OWNERSHIP_PCT = 5;
+export const EASIEST_FIXTURES_COUNT = 5;
+export const HARDEST_FIXTURES_COUNT = 3;
 
-const POSITIONS: ReportPosition[] = ['GKP', 'DEF', 'MID', 'FWD'];
-const PROBLEM_STATUSES = ['d', 'i', 's'];
+const REPORT_POSITIONS: readonly ReportPosition[] = ['GKP', 'DEF', 'MID', 'FWD'];
+const CAPTAIN_POSITIONS: readonly ReportPosition[] = ['MID', 'FWD'];
+const AVAILABLE_STATUS = 'a';
+const PROBLEM_STATUSES: readonly string[] = ['d', 'i', 's'];
 
-const byScore = (a: ReportPlayer, b: ReportPlayer): number =>
-  (b.score ?? 0) - (a.score ?? 0) || a.id - b.id;
+type RatedTeam = ReportTeamFixture & { difficulty: number };
 
-const byOwnership = (a: ReportPlayer, b: ReportPlayer): number =>
-  (b.ownership_pct ?? 0) - (a.ownership_pct ?? 0) || a.id - b.id;
+const compareByScoreDesc = (first: ReportPlayer, second: ReportPlayer): number =>
+  (second.score ?? 0) - (first.score ?? 0) || first.id - second.id;
 
-/**
- * Разбор тура из готовых метрик. Чистая функция: данные приходят снаружи.
- * В подборки попадают только игроки со статусом «играет», с рассчитанным
- * рейтингом и хотя бы одним матчем в целевом туре.
- */
+const compareByOwnershipDesc = (first: ReportPlayer, second: ReportPlayer): number =>
+  (second.ownership_pct ?? 0) - (first.ownership_pct ?? 0) || first.id - second.id;
+
+const compareByDifficultyAsc = (first: RatedTeam, second: RatedTeam): number =>
+  first.difficulty - second.difficulty || first.team_id - second.team_id;
+
+const isRatedTeam = (team: ReportTeamFixture): team is RatedTeam => team.difficulty !== null;
+
+const isEligiblePick = (player: ReportPlayer): boolean =>
+  player.score !== null && player.status === AVAILABLE_STATUS && player.next_matches > 0;
+
+const isDifferential = (player: ReportPlayer): boolean =>
+  player.ownership_pct !== null &&
+  player.ownership_pct < DIFFERENTIAL_MAX_OWNERSHIP_PCT &&
+  (player.score ?? 0) >= DIFFERENTIAL_MIN_SCORE;
+
+const isAvoidCandidate = (player: ReportPlayer): boolean =>
+  PROBLEM_STATUSES.includes(player.status) &&
+  (player.ownership_pct ?? 0) >= AVOID_MIN_OWNERSHIP_PCT;
+
+const topPlayers = (
+  players: readonly ReportPlayer[],
+  compare: (first: ReportPlayer, second: ReportPlayer) => number,
+  count: number,
+): ReportPlayer[] => [...players].sort(compare).slice(0, count);
+
+function buildPicksByPosition(
+  eligiblePlayers: readonly ReportPlayer[],
+): Record<ReportPosition, ReportPlayer[]> {
+  const picks = {} as Record<ReportPosition, ReportPlayer[]>;
+  for (const position of REPORT_POSITIONS) {
+    picks[position] = topPlayers(
+      eligiblePlayers.filter((player) => player.position === position),
+      compareByScoreDesc,
+      PICKS_PER_POSITION,
+    );
+  }
+  return picks;
+}
+
+function pickHardestTeams(easiestFirst: readonly RatedTeam[]): RatedTeam[] {
+  const hardestStartIndex = Math.max(
+    EASIEST_FIXTURES_COUNT,
+    easiestFirst.length - HARDEST_FIXTURES_COUNT,
+  );
+  return easiestFirst.slice(hardestStartIndex).reverse();
+}
+
+const shortNamesOf = (
+  teams: readonly ReportTeamFixture[],
+  predicate: (team: ReportTeamFixture) => boolean,
+): string[] => teams.filter(predicate).map((team) => team.team_short_name);
+
+function buildFixturesSummary(teams: readonly ReportTeamFixture[]): ReportPayload['fixtures'] {
+  const ratedTeams = teams.filter(isRatedTeam).sort(compareByDifficultyAsc);
+
+  return {
+    easiest: ratedTeams.slice(0, EASIEST_FIXTURES_COUNT),
+    hardest: pickHardestTeams(ratedTeams),
+    doubles: shortNamesOf(teams, (team) => team.has_double),
+    blanks: shortNamesOf(teams, (team) => team.has_blank),
+  };
+}
+
 export function buildReport(input: {
   gameweek: number;
   metricsGameweek: number | null;
   players: readonly ReportPlayer[];
   teams: readonly ReportTeamFixture[];
 }): ReportPayload {
-  const eligible = input.players.filter(
-    (p) => p.score !== null && p.status === 'a' && p.next_matches > 0,
-  );
-
-  const picks = Object.fromEntries(
-    POSITIONS.map((pos) => [
-      pos,
-      eligible
-        .filter((p) => p.position === pos)
-        .sort(byScore)
-        .slice(0, PICKS_PER_POSITION),
-    ]),
-  ) as Record<ReportPosition, ReportPlayer[]>;
-
-  const captains = eligible
-    .filter((p) => p.position === 'MID' || p.position === 'FWD')
-    .sort(byScore)
-    .slice(0, CAPTAIN_COUNT);
-
-  const differentials = eligible
-    .filter(
-      (p) =>
-        p.ownership_pct !== null &&
-        p.ownership_pct < DIFFERENTIAL_MAX_OWNERSHIP &&
-        (p.score ?? 0) >= DIFFERENTIAL_MIN_SCORE,
-    )
-    .sort(byScore)
-    .slice(0, DIFFERENTIAL_COUNT);
-
-  const avoid = input.players
-    .filter(
-      (p) => PROBLEM_STATUSES.includes(p.status) && (p.ownership_pct ?? 0) >= AVOID_MIN_OWNERSHIP,
-    )
-    .sort(byOwnership)
-    .slice(0, AVOID_COUNT);
-
-  const rated = input.teams
-    .filter((t) => t.difficulty !== null)
-    .sort((a, b) => (a.difficulty as number) - (b.difficulty as number) || a.team_id - b.team_id);
+  const eligiblePlayers = input.players.filter(isEligiblePick);
 
   return {
     version: 1,
     gameweek: input.gameweek,
     metrics_gameweek: input.metricsGameweek,
-    picks,
-    captains,
-    differentials,
-    avoid,
-    fixtures: {
-      easiest: rated.slice(0, CALENDAR_EASIEST),
-      hardest: rated.slice(Math.max(CALENDAR_EASIEST, rated.length - CALENDAR_HARDEST)).reverse(),
-      doubles: input.teams.filter((t) => t.has_double).map((t) => t.team_short_name),
-      blanks: input.teams.filter((t) => t.has_blank).map((t) => t.team_short_name),
-    },
+    picks: buildPicksByPosition(eligiblePlayers),
+    captains: topPlayers(
+      eligiblePlayers.filter((player) => CAPTAIN_POSITIONS.includes(player.position)),
+      compareByScoreDesc,
+      CAPTAIN_COUNT,
+    ),
+    differentials: topPlayers(
+      eligiblePlayers.filter(isDifferential),
+      compareByScoreDesc,
+      DIFFERENTIAL_COUNT,
+    ),
+    avoid: topPlayers(input.players.filter(isAvoidCandidate), compareByOwnershipDesc, AVOID_COUNT),
+    fixtures: buildFixturesSummary(input.teams),
   };
 }

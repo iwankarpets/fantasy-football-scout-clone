@@ -5,14 +5,14 @@ import { EventHandler } from '../event-handler.service';
 @Injectable()
 export class AnalyticsEventsConsumer implements OnApplicationBootstrap {
   constructor(
-    private readonly rabbit: RabbitService,
-    private readonly handler: EventHandler,
+    private readonly rabbitService: RabbitService,
+    private readonly eventHandler: EventHandler,
   ) {}
 
   onApplicationBootstrap(): void {
-    this.rabbit.subscribe({
+    this.rabbitService.subscribe({
       queue: ANALYTICS_QUEUE,
-      handler: (event) => this.handler.handle(event),
+      handler: (event) => this.eventHandler.handle(event),
     });
   }
 }

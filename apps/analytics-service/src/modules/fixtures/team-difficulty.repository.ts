@@ -1,31 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FixtureLite, GameweekLite, TeamDifficultyRow } from './team-difficulty.interfaces';
-
-export interface TeamDifficultyItemDto {
-  team_id: number;
-  team_short_name: string;
-  as_of_gameweek: number;
-  horizon: number;
-  difficulty: number | null;
-  matches_count: number;
-  has_double: boolean;
-  has_blank: boolean;
-}
+import {
+  FixtureLite,
+  GameweekLite,
+  TeamDifficultyCalculationInput,
+  TeamDifficultyItemDto,
+  TeamDifficultyRow,
+} from './team-difficulty.interfaces';
 
 @Injectable()
 export class TeamDifficultyRepository {
-  constructor(private readonly ds: DataSource) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  async loadInput(): Promise<{
-    teamIds: number[];
-    gameweeks: GameweekLite[];
-    fixtures: FixtureLite[];
-  }> {
-    const [teams, gameweeks, fixtures] = await Promise.all([
-      this.ds.query('SELECT id FROM teams_read ORDER BY id'),
-      this.ds.query('SELECT id, finished FROM gameweeks_read ORDER BY id'),
-      this.ds.query(
+  async loadCalculationInput(): Promise<TeamDifficultyCalculationInput> {
+    const [teamRows, gameweeks, fixtures] = await Promise.all([
+      this.dataSource.query('SELECT id FROM teams_read ORDER BY id'),
+      this.dataSource.query('SELECT id, finished FROM gameweeks_read ORDER BY id'),
+      this.dataSource.query(
         `SELECT event, team_h, team_a, team_h_difficulty, team_a_difficulty,
                 finished, finished_provisional
            FROM fixtures_read
@@ -33,17 +24,17 @@ export class TeamDifficultyRepository {
       ),
     ]);
     return {
-      teamIds: teams.map((t: { id: number }) => t.id),
+      teamIds: teamRows.map((teamRow: { id: number }) => teamRow.id),
       gameweeks,
       fixtures,
     };
   }
 
-  async upsertMany(rows: TeamDifficultyRow[]): Promise<number> {
-    if (rows.length === 0) {
+  async upsertMany(difficultyRows: TeamDifficultyRow[]): Promise<number> {
+    if (difficultyRows.length === 0) {
       return 0;
     }
-    const res: unknown[] = await this.ds.query(
+    const upsertedRows: unknown[] = await this.dataSource.query(
       `INSERT INTO team_fixture_difficulty
          (team_id, as_of_gameweek, horizon, difficulty, matches_count, has_double, has_blank)
        SELECT * FROM unnest(
@@ -56,21 +47,20 @@ export class TeamDifficultyRepository {
          has_blank     = EXCLUDED.has_blank
        RETURNING team_id`,
       [
-        rows.map((r) => r.team_id),
-        rows.map((r) => r.as_of_gameweek),
-        rows.map((r) => r.horizon),
-        rows.map((r) => r.difficulty),
-        rows.map((r) => r.matches_count),
-        rows.map((r) => r.has_double),
-        rows.map((r) => r.has_blank),
+        difficultyRows.map((row) => row.team_id),
+        difficultyRows.map((row) => row.as_of_gameweek),
+        difficultyRows.map((row) => row.horizon),
+        difficultyRows.map((row) => row.difficulty),
+        difficultyRows.map((row) => row.matches_count),
+        difficultyRows.map((row) => row.has_double),
+        difficultyRows.map((row) => row.has_blank),
       ],
     );
-    return res.length;
+    return upsertedRows.length;
   }
 
-  /** Последний рассчитанный срез для горизонта; лёгкий календарь первым. */
-  findLatest(horizon: number): Promise<TeamDifficultyItemDto[]> {
-    return this.ds.query(
+  findLatestByHorizon(horizon: number): Promise<TeamDifficultyItemDto[]> {
+    return this.dataSource.query(
       `SELECT d.team_id, t.short_name AS team_short_name,
               d.as_of_gameweek, d.horizon,
               d.difficulty::float8 AS difficulty,

@@ -15,12 +15,32 @@ export interface FixtureLite {
 
 export interface TeamDifficultyRow {
   team_id: number;
-  /** Первый тур окна: первый незавершённый тур. */
   as_of_gameweek: number;
   horizon: number;
-  /** Средняя сложность матчей окна (1 легко, 5 тяжело); null, если матчей нет. */
   difficulty: number | null;
   matches_count: number;
   has_double: boolean;
   has_blank: boolean;
+}
+
+export interface TeamDifficultyItemDto {
+  team_id: number;
+  team_short_name: string;
+  as_of_gameweek: number;
+  horizon: number;
+  difficulty: number | null;
+  matches_count: number;
+  has_double: boolean;
+  has_blank: boolean;
+}
+
+export interface TeamDifficultyCalculationInput {
+  teamIds: number[];
+  gameweeks: GameweekLite[];
+  fixtures: FixtureLite[];
+}
+
+export interface TeamDifficultyRecalculationSummary {
+  rows: number;
+  as_of_gameweek: number | null;
 }

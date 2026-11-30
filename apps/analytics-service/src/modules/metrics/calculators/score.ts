@@ -2,94 +2,132 @@ import { roundTo } from './types';
 
 export type PositionCode = 'GKP' | 'DEF' | 'MID' | 'FWD';
 
-export interface ScoreInput {
+const SCORE_COMPONENTS = ['form5', 'pointsPerMillion', 'xgiPer90', 'minutesReliability'] as const;
+export type ScoreComponent = (typeof SCORE_COMPONENTS)[number];
+
+export interface ScoreInput extends Record<ScoreComponent, number | null> {
   playerId: number;
   position: PositionCode;
-  form5: number | null;
-  pointsPerMillion: number | null;
-  xgiPer90: number | null;
-  minutesReliability: number | null;
 }
 
 export interface ScoreResult {
   playerId: number;
-  /** 0..100, null у игроков, которые не выходили на поле. */
   score: number | null;
-  /** Место среди игроков своей позиции, 1 = лучший. */
   positionRank: number | null;
 }
 
-type Component = 'form5' | 'pointsPerMillion' | 'xgiPer90' | 'minutesReliability';
-
-/** Веса компонентов по позициям, в каждой строке сумма равна 1. */
-export const WEIGHTS: Record<PositionCode, Record<Component, number>> = {
+export const WEIGHTS: Record<PositionCode, Record<ScoreComponent, number>> = {
   GKP: { form5: 0.4, pointsPerMillion: 0.2, xgiPer90: 0, minutesReliability: 0.4 },
   DEF: { form5: 0.35, pointsPerMillion: 0.2, xgiPer90: 0.1, minutesReliability: 0.35 },
   MID: { form5: 0.3, pointsPerMillion: 0.15, xgiPer90: 0.3, minutesReliability: 0.25 },
   FWD: { form5: 0.3, pointsPerMillion: 0.15, xgiPer90: 0.35, minutesReliability: 0.2 },
 };
 
-const COMPONENTS = Object.keys(WEIGHTS.MID) as Component[];
-
 export const MIN_RELIABILITY_FOR_SCORE = 0.4;
 
-/** Перцентиль значения среди values (0..1), равные значения делят место пополам. */
+const MAX_SCORE = 100;
+const SCORE_DECIMALS = 2;
+
+type ComponentPools = Record<ScoreComponent, number[]>;
+type ScoredPlayer = { playerId: number; score: number };
+
 function percentRank(value: number, values: readonly number[]): number {
-  const less = values.filter((v) => v < value).length;
-  const equal = values.filter((v) => v === value).length;
-  return (less + 0.5 * equal) / values.length;
+  let lessCount = 0;
+  let equalCount = 0;
+  for (const other of values) {
+    if (other < value) {
+      lessCount += 1;
+    } else if (other === value) {
+      equalCount += 1;
+    }
+  }
+  return (lessCount + 0.5 * equalCount) / values.length;
 }
 
-/**
- * Рейтинг считается внутри позиции: каждый компонент превращается в перцентиль
- * среди игроков той же позиции, затем берётся взвешенное среднее. Если у игрока
- * нет какого-то компонента (например, мало минут для xGI), его вес
- * перераспределяется на остальные. Игроки без формы (не играли) не получают
- * рейтинга и не участвуют в сравнении.
- */
-export function computeScores(inputs: readonly ScoreInput[]): ScoreResult[] {
-  const eligible = inputs.filter(
-    (p) => p.form5 !== null && (p.minutesReliability ?? 0) >= MIN_RELIABILITY_FOR_SCORE,
-  );
-  const results = new Map<number, ScoreResult>(
-    inputs.map((p) => [p.playerId, { playerId: p.playerId, score: null, positionRank: null }]),
-  );
+const isEligibleForScore = (player: ScoreInput): boolean =>
+  player.form5 !== null && (player.minutesReliability ?? 0) >= MIN_RELIABILITY_FOR_SCORE;
 
-  const positions = new Set(eligible.map((p) => p.position));
-  for (const position of positions) {
-    const group = eligible.filter((p) => p.position === position);
+const createUnratedResult = (playerId: number): ScoreResult => ({
+  playerId,
+  score: null,
+  positionRank: null,
+});
 
-    const pool = {} as Record<Component, number[]>;
-    for (const c of COMPONENTS) {
-      pool[c] = group.map((p) => p[c]).filter((v): v is number => v !== null);
+function groupByPosition(players: readonly ScoreInput[]): Map<PositionCode, ScoreInput[]> {
+  const groups = new Map<PositionCode, ScoreInput[]>();
+  for (const player of players) {
+    const group = groups.get(player.position);
+    if (group) {
+      group.push(player);
+    } else {
+      groups.set(player.position, [player]);
     }
+  }
+  return groups;
+}
 
-    const scored = group.map((p) => {
-      let weighted = 0;
-      let weightSum = 0;
-      for (const c of COMPONENTS) {
-        const value = p[c];
-        const weight = WEIGHTS[position][c];
-        if (value === null || weight === 0) {
-          continue;
-        }
-        weighted += weight * percentRank(value, pool[c]);
-        weightSum += weight;
-      }
-      return { playerId: p.playerId, score: weightSum > 0 ? (weighted / weightSum) * 100 : null };
-    });
+function buildComponentPools(group: readonly ScoreInput[]): ComponentPools {
+  const pools = {} as ComponentPools;
+  for (const component of SCORE_COMPONENTS) {
+    pools[component] = group
+      .map((player) => player[component])
+      .filter((value): value is number => value !== null);
+  }
+  return pools;
+}
 
-    scored
-      .filter((s): s is { playerId: number; score: number } => s.score !== null)
-      .sort((a, b) => b.score - a.score || a.playerId - b.playerId)
-      .forEach((s, index) => {
-        results.set(s.playerId, {
-          playerId: s.playerId,
-          score: roundTo(s.score, 2),
-          positionRank: index + 1,
-        });
-      });
+function computeWeightedScore(
+  player: ScoreInput,
+  position: PositionCode,
+  pools: ComponentPools,
+): number | null {
+  let weightedSum = 0;
+  let totalWeight = 0;
+
+  for (const component of SCORE_COMPONENTS) {
+    const value = player[component];
+    const weight = WEIGHTS[position][component];
+    if (value === null || weight === 0) {
+      continue;
+    }
+    weightedSum += weight * percentRank(value, pools[component]);
+    totalWeight += weight;
   }
 
-  return inputs.map((p) => results.get(p.playerId)!);
+  return totalWeight > 0 ? (weightedSum / totalWeight) * MAX_SCORE : null;
+}
+
+/** Scores and ranks one position group; best score first, ties broken by playerId. */
+function rankPositionGroup(group: readonly ScoreInput[], position: PositionCode): ScoreResult[] {
+  const pools = buildComponentPools(group);
+
+  return group
+    .map((player) => ({
+      playerId: player.playerId,
+      score: computeWeightedScore(player, position, pools),
+    }))
+    .filter((entry): entry is ScoredPlayer => entry.score !== null)
+    .sort((a, b) => b.score - a.score || a.playerId - b.playerId)
+    .map((entry, index) => ({
+      playerId: entry.playerId,
+      score: roundTo(entry.score, SCORE_DECIMALS),
+      positionRank: index + 1,
+    }));
+}
+
+export function computeScores(inputs: readonly ScoreInput[]): ScoreResult[] {
+  const resultsByPlayerId = new Map<number, ScoreResult>(
+    inputs.map((player) => [player.playerId, createUnratedResult(player.playerId)]),
+  );
+
+  const groups = groupByPosition(inputs.filter(isEligibleForScore));
+  for (const [position, group] of groups) {
+    for (const result of rankPositionGroup(group, position)) {
+      resultsByPlayerId.set(result.playerId, result);
+    }
+  }
+
+  return inputs.map(
+    (player) => resultsByPlayerId.get(player.playerId) ?? createUnratedResult(player.playerId),
+  );
 }

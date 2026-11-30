@@ -1,7 +1,9 @@
 import { Controller, Get, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { TeamDifficultyService } from './team-difficulty.service';
+import { TeamDifficultyDto } from './dto/team-difficulty.dto';
+import { DifficultyQueryDto } from './dto/difficulty-query.dto';
 
 @ApiTags('fixtures')
 @ApiSecurity('internal-key')
@@ -21,8 +23,8 @@ export class TeamDifficultyController {
     summary: 'Fixture difficulty by team, easiest first',
     description: 'Average FPL difficulty (1 easy, 5 hard) of upcoming matches in the window.',
   })
-  @ApiQuery({ name: 'horizon', required: false, type: Number, description: '3 (default) or 5' })
-  list(@Query('horizon', new ParseIntPipe({ optional: true })) horizon?: number) {
-    return this.service.list(horizon);
+  @ApiOkResponse({ type: [TeamDifficultyDto] })
+  list(@Query() query: DifficultyQueryDto) {
+    return this.service.listLatest(query.horizon);
   }
 }

@@ -3,10 +3,10 @@ import { randomUUID } from 'crypto';
 import { EntityManager } from 'typeorm';
 import { z } from 'zod';
 import { AnyEventDefinition, createEvent } from '@app/contracts';
+import { ANALYTICS_SERVICE } from './outbox.constants';
 
 export interface OutboxAddOptions {
   correlationId?: string;
-  /** Повторная запись с тем же ключом игнорируется. */
   dedupKey?: string;
 }
 
@@ -24,7 +24,7 @@ export class OutboxService {
   ): Promise<boolean> {
     const id = randomUUID();
     const event = createEvent(def, data, {
-      source: 'analytics-service',
+      source: ANALYTICS_SERVICE,
       eventId: id,
       correlationId: opts.correlationId,
     });

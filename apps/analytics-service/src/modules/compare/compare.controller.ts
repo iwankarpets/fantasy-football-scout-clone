@@ -3,13 +3,14 @@ import { ApiBody, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { CompareService } from './compare.service';
 import { CompareResponseDto } from './compare.types';
+import { CompareRequestDto } from './dto/compare-request.dto';
 
 @ApiTags('compare')
 @ApiSecurity('internal-key')
 @Controller('compare')
 @UseGuards(InternalApiKeyGuard)
 export class CompareController {
-  constructor(private readonly service: CompareService) {}
+  constructor(private readonly compareService: CompareService) {}
 
   @Post()
   @ApiOperation({
@@ -18,16 +19,7 @@ export class CompareController {
       'Precomputed metrics (latest calculated gameweek), price, status and upcoming ' +
       'fixture difficulty. Players are returned in the requested order.',
   })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        player_ids: { type: 'array', items: { type: 'integer' }, example: [328, 427] },
-      },
-      required: ['player_ids'],
-    },
-  })
-  compare(@Body() body: { player_ids?: unknown }): Promise<CompareResponseDto> {
-    return this.service.compare(body?.player_ids);
+  compare(@Body() body: CompareRequestDto): Promise<CompareResponseDto> {
+    return this.compareService.compare(body.player_ids);
   }
 }
