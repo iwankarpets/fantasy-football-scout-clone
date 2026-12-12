@@ -1,21 +1,24 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import configuration from './config/configuration';
-import { FplApiModule } from './clients/fpl-api/fpl-api.module';
-import { JobsModule } from './jobs/jobs.module';
-import { EventsModule } from './events/events.module';
+import { MessagingModule } from '@app/messaging/messaging.module';
 import { AdminModule } from './admin/admin.module';
-import { PlayersModule } from './modules/players/players.module';
-import { TeamsModule } from './modules/teams/teams.module';
+import { FplApiModule } from './clients/fpl-api/fpl-api.module';
+import { createBullOptions } from './config/bull.config';
+import configuration from './config/configuration';
+import { createMessagingOptions } from './config/messaging.config';
+import { createTypeOrmOptions } from './config/typeorm.config';
+import { EventsModule } from './events/events.module';
+import { JobsModule } from './jobs/jobs.module';
+import { ChangesModule } from './modules/changes/changes.module';
 import { FixturesModule } from './modules/fixtures/fixtures.module';
 import { GameweeksModule } from './modules/gameweeks/gameweeks.module';
-import { ChangesModule } from './modules/changes/changes.module';
-import { SyncRunsModule } from './modules/sync-runs/sync-runs.module';
-import { SchedulerModule } from './scheduler/scheduler.module';
-import { BullModule } from '@nestjs/bullmq';
-import { MessagingModule } from '@app/messaging/messaging.module';
 import { InternalApiModule } from './modules/internal-api/internal-api.module';
+import { PlayersModule } from './modules/players/players.module';
+import { SyncRunsModule } from './modules/sync-runs/sync-runs.module';
+import { TeamsModule } from './modules/teams/teams.module';
+import { SchedulerModule } from './scheduler/scheduler.module';
 
 @Module({
   imports: [
@@ -26,31 +29,15 @@ import { InternalApiModule } from './modules/internal-api/internal-api.module';
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres' as const,
-        host: config.get<string>('database.host'),
-        port: config.get<number>('database.port'),
-        username: config.get<string>('database.username'),
-        password: config.get<string>('database.password'),
-        database: config.get<string>('database.name'),
-        autoLoadEntities: true,
-        synchronize: false, // схема только через миграции
-      }),
+      useFactory: createTypeOrmOptions,
     }),
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        connection: {
-          host: config.getOrThrow<string>('redis.host'),
-          port: config.getOrThrow<number>('redis.port'),
-        },
-      }),
+      useFactory: createBullOptions,
     }),
     MessagingModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        url: config.getOrThrow<string>('rabbitmq.url'),
-      }),
+      useFactory: createMessagingOptions,
     }),
     FplApiModule,
     JobsModule,

@@ -1,9 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * dedup_key нужен событиям, которые генерирует периодическая джоба (deadline_approaching).
- * Обычные события пишутся с NULL: в Postgres NULL в уникальном индексе не конфликтуют.
- */
 export class AddOutboxDedupKey1792886400008 implements MigrationInterface {
   name = 'AddOutboxDedupKey1792886400008';
 

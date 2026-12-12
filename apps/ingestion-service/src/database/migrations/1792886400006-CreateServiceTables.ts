@@ -1,11 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * sync_runs: журнал запусков (payload_hash позволяет пропустить неизменившийся ответ).
- * outbox_events: события пишутся в одной транзакции с данными, потом уходят в RabbitMQ.
- * id события uuid: он же станет event_id в конверте.
- * gen_random_uuid() встроен в PostgreSQL 13+.
- */
 export class CreateServiceTables1792886400006 implements MigrationInterface {
   name = 'CreateServiceTables1792886400006';
 

@@ -1,9 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * Справочники из bootstrap-static: teams, element_types, gameweeks.
- * Все id приходят из FPL API, поэтому PK без автоинкремента.
- */
 export class CreateReferenceTables1792886400001 implements MigrationInterface {
   name = 'CreateReferenceTables1792886400001';
 

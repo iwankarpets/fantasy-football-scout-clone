@@ -1,51 +1,57 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { ElementType } from '../../database/entities/element-type.entity';
+import { Fixture } from '../../database/entities/fixture.entity';
+import { Gameweek } from '../../database/entities/gameweek.entity';
+import { PlayerGameweekStats } from '../../database/entities/player-gameweek-stats.entity';
+import { PlayerSnapshot } from '../../database/entities/player-snapshot.entity';
+import { Player } from '../../database/entities/player.entity';
+import { Team } from '../../database/entities/team.entity';
+import { DEFAULT_SNAPSHOT_DAYS, MAX_ROUND_SPAN, MAX_SNAPSHOT_DAYS } from './internal-api.constants';
 import { InternalReadRepository } from './internal-read.repository';
 
-/** Максимум туров за один запрос статистики: ограничивает размер ответа. */
-export const MAX_ROUND_SPAN = 10;
-export const DEFAULT_SNAPSHOT_DAYS = 14;
-export const MAX_SNAPSHOT_DAYS = 90;
+export { DEFAULT_SNAPSHOT_DAYS, MAX_ROUND_SPAN, MAX_SNAPSHOT_DAYS };
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const daysAgo = (days: number, now = new Date()): Date =>
+  new Date(now.getTime() - days * MS_PER_DAY);
 
 @Injectable()
 export class InternalApiService {
-  constructor(private readonly repository: InternalReadRepository) {}
+  constructor(private readonly readRepository: InternalReadRepository) {}
 
-  players() {
-    return this.repository.findPlayers();
+  players(): Promise<Player[]> {
+    return this.readRepository.findPlayers();
   }
 
-  teams() {
-    return this.repository.findTeams();
+  teams(): Promise<Team[]> {
+    return this.readRepository.findTeams();
   }
 
-  gameweeks() {
-    return this.repository.findGameweeks();
+  gameweeks(): Promise<Gameweek[]> {
+    return this.readRepository.findGameweeks();
   }
 
-  fixtures() {
-    return this.repository.findFixtures();
+  fixtures(): Promise<Fixture[]> {
+    return this.readRepository.findFixtures();
   }
 
-  playerStats(roundFrom: number, roundTo?: number) {
-    const to = roundTo ?? roundFrom;
-    if (roundFrom < 1 || to < roundFrom) {
-      throw new BadRequestException('round_from must be >= 1 and round_to >= round_from');
+  elementTypes(): Promise<ElementType[]> {
+    return this.readRepository.findElementTypes();
+  }
+
+  playerStats(roundFrom: number, roundTo: number = roundFrom): Promise<PlayerGameweekStats[]> {
+    if (roundTo < roundFrom) {
+      throw new BadRequestException('round_to must be >= round_from');
     }
-    if (to - roundFrom + 1 > MAX_ROUND_SPAN) {
+    const roundSpan = roundTo - roundFrom + 1;
+    if (roundSpan > MAX_ROUND_SPAN) {
       throw new BadRequestException(`at most ${MAX_ROUND_SPAN} rounds per request`);
     }
-    return this.repository.findStats(roundFrom, to);
+    return this.readRepository.findStats(roundFrom, roundTo);
   }
 
-  playerSnapshots(days?: number) {
-    const d = days ?? DEFAULT_SNAPSHOT_DAYS;
-    if (d < 1 || d > MAX_SNAPSHOT_DAYS) {
-      throw new BadRequestException(`days must be between 1 and ${MAX_SNAPSHOT_DAYS}`);
-    }
-    return this.repository.findSnapshotsSince(new Date(Date.now() - d * 24 * 60 * 60 * 1000));
-  }
-
-  elementTypes() {
-    return this.repository.findElementTypes();
+  playerSnapshots(days: number = DEFAULT_SNAPSHOT_DAYS): Promise<PlayerSnapshot[]> {
+    return this.readRepository.findSnapshotsSince(daysAgo(days));
   }
 }

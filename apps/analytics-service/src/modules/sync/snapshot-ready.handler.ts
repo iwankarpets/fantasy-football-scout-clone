@@ -2,20 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { MetricsService } from '../metrics/metrics.service';
 import { scopeFromUpdated, SyncService } from './sync.service';
 import { TeamDifficultyService } from '../fixtures/team-difficulty.service';
+import { SnapshotReadyData } from './sync.types';
 
 /** Минимальный вид data события snapshot.ready (см. SnapshotReadyV1 в libs/contracts). */
-export interface SnapshotReadyData {
-  gameweek_number: number | null;
-  updated: readonly string[];
-  sync_run_id: number;
-}
 
 @Injectable()
 export class SnapshotReadyHandler {
   constructor(
-    private readonly sync: SyncService,
-    private readonly metrics: MetricsService,
-    private readonly difficulty: TeamDifficultyService,
+    private readonly syncService: SyncService,
+    private readonly metricsService: MetricsService,
+    private readonly difficultyService: TeamDifficultyService,
   ) {}
 
   async apply(data: SnapshotReadyData): Promise<void> {
@@ -23,10 +19,10 @@ export class SnapshotReadyHandler {
     if (!scope.reference && !scope.history) {
       return;
     }
-    await this.sync.run(scope);
+    await this.syncService.run(scope);
     if (scope.reference) {
-      await this.difficulty.recalculate(); // TeamDifficultyService
+      await this.difficultyService.recalculate();
     }
-    await this.metrics.recalculate();
+    await this.metricsService.recalculate();
   }
 }

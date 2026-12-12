@@ -11,53 +11,66 @@ export type DeadlineCheckResult =
   | { status: 'not_due'; gameweek: number }
   | { status: 'already_sent' | 'published'; gameweek: number; hours: number };
 
-/**
- * Operates only on the database, does not touch the FPL API.
- * Repeated execution is safe: duplicates are suppressed by the dedup_key.
- */
+interface DeadlineCheckOptions {
+  now?: Date;
+}
+
+type UpcomingDeadline = NonNullable<Awaited<ReturnType<GameweeksService['nextDeadline']>>>;
+
+const MS_PER_SECOND = 1000;
+
+const toEpochSeconds = (date: Date): number => date.getTime() / MS_PER_SECOND;
+
 @Injectable()
 export class DeadlineCheckJob {
   private readonly logger = new Logger(DeadlineCheckJob.name);
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly gameweeks: GameweeksService,
-    private readonly outbox: OutboxService,
+    private readonly gameweeksService: GameweeksService,
+    private readonly outboxService: OutboxService,
   ) {}
 
-  /** 'now' can be provided for manual testing. */
-  async run(opts: { now?: Date } = {}): Promise<DeadlineCheckResult> {
-    const now = opts.now ?? new Date();
+  async run(options: DeadlineCheckOptions = {}): Promise<DeadlineCheckResult> {
+    const now = options.now ?? new Date();
 
-    const gameweek = await this.gameweeks.nextDeadline(now);
-    if (!gameweek) {
+    const deadline = await this.gameweeksService.nextDeadline(now);
+    if (!deadline) {
       return { status: 'no_deadline' };
     }
 
-    const hours = pickReminderThreshold(now.getTime() / 1000, gameweek.deadline_time_epoch);
-    if (hours === null) {
-      return { status: 'not_due', gameweek: gameweek.id };
+    const hoursLeft = pickReminderThreshold(toEpochSeconds(now), deadline.deadline_time_epoch);
+    if (hoursLeft === null) {
+      return { status: 'not_due', gameweek: deadline.id };
     }
 
-    const created = await this.dataSource.transaction((manager) =>
-      this.outbox.add(
+    const wasAdded = await this.addReminderToOutbox(deadline, hoursLeft);
+    if (wasAdded) {
+      this.logger.log(`GW${deadline.id}: reminder for ${hoursLeft}h left added to outbox`);
+    }
+
+    return {
+      status: wasAdded ? 'published' : 'already_sent',
+      gameweek: deadline.id,
+      hours: hoursLeft,
+    };
+  }
+
+  private addReminderToOutbox(deadline: UpcomingDeadline, hoursLeft: number): Promise<boolean> {
+    return this.dataSource.transaction((manager) =>
+      this.outboxService.add(
         DeadlineApproachingV1,
         {
-          gameweek_number: gameweek.id,
-          deadline_at: gameweek.deadline_time.toISOString(),
-          hours_left: hours,
+          gameweek_number: deadline.id,
+          deadline_at: deadline.deadline_time.toISOString(),
+          hours_left: hoursLeft,
         },
         manager,
         {
           correlationId: randomUUID(),
-          dedupKey: deadlineDedupKey(gameweek.id, gameweek.deadline_time_epoch, hours),
+          dedupKey: deadlineDedupKey(deadline.id, deadline.deadline_time_epoch, hoursLeft),
         },
       ),
     );
-
-    if (created) {
-      this.logger.log(`GW${gameweek.id}: reminder for ${hours}h left added to outbox`);
-    }
-    return { status: created ? 'published' : 'already_sent', gameweek: gameweek.id, hours };
   }
 }

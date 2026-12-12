@@ -4,29 +4,42 @@ import { PlayerChange } from '../../database/entities/player-change.entity';
 export type PlayerBaseline = Pick<Player, 'id' | 'now_cost' | 'status' | 'news'>;
 export type PlayerChangeRow = Omit<PlayerChange, 'id'>;
 
-/** old === undefined: игрока ещё не было в базе, это вставка, а не изменение. */
+interface TrackedField {
+  type: PlayerChangeRow['type'];
+  read: (player: PlayerBaseline) => PlayerChangeRow['old_value'];
+}
+
+const TRACKED_FIELDS: readonly TrackedField[] = [
+  { type: 'price', read: (player) => String(player.now_cost) },
+  { type: 'status', read: (player) => player.status },
+  { type: 'news', read: (player) => player.news },
+];
+
 export function detectPlayerChanges(
-  old: PlayerBaseline | undefined,
-  next: PlayerBaseline,
-  now: Date,
+  previousPlayer: PlayerBaseline | undefined,
+  currentPlayer: PlayerBaseline,
+  detectedAt: Date,
 ): PlayerChangeRow[] {
-  if (!old) {
+  const isNewPlayer = previousPlayer === undefined;
+  if (isNewPlayer) {
     return [];
   }
 
-  const rows: PlayerChangeRow[] = [];
-  const push = (type: PlayerChangeRow['type'], from: string, to: string) =>
-    rows.push({ player_id: next.id, type, old_value: from, new_value: to, detected_at: now });
+  return TRACKED_FIELDS.flatMap(({ type, read }) => {
+    const oldValue = read(previousPlayer);
+    const newValue = read(currentPlayer);
 
-  if (old.now_cost !== next.now_cost) {
-    push('price', String(old.now_cost), String(next.now_cost));
-  }
-  if (old.status !== next.status) {
-    push('status', old.status, next.status);
-  }
-  if (old.news !== next.news) {
-    push('news', old.news, next.news);
-  }
-
-  return rows;
+    if (oldValue === newValue) {
+      return [];
+    }
+    return [
+      {
+        player_id: currentPlayer.id,
+        type,
+        old_value: oldValue,
+        new_value: newValue,
+        detected_at: detectedAt,
+      },
+    ];
+  });
 }

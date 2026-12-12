@@ -1,14 +1,15 @@
 import { Controller, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiQuery, ApiSecurity, ApiTags } from '@nestjs/swagger';
-import { SyncService } from './sync.service';
+import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
+import { RunSyncQueryDto } from './dto/run-sync-query.dto';
+import { SyncService } from './sync.service';
 
 @ApiTags('sync')
 @ApiSecurity('internal-key')
 @Controller('internal')
 @UseGuards(InternalApiKeyGuard)
 export class SyncController {
-  constructor(private readonly sync: SyncService) {}
+  constructor(private readonly syncService: SyncService) {}
 
   @Post('sync')
   @ApiOperation({
@@ -18,14 +19,11 @@ export class SyncController {
       'player match history into the local read tables. Does not recalculate metrics: ' +
       'use POST /internal/metrics/recalculate for that.',
   })
-  @ApiQuery({
-    name: 'full',
-    required: false,
-    type: Boolean,
-    description:
-      'true: reload history from round 1. Default: from the last loaded round minus one.',
-  })
-  run(@Query('full') full?: string) {
-    return this.sync.run({ reference: true, history: true, fullHistory: full === 'true' });
+  run(@Query() query: RunSyncQueryDto) {
+    return this.syncService.run({
+      reference: true,
+      history: true,
+      fullHistory: query.full ?? false,
+    });
   }
 }

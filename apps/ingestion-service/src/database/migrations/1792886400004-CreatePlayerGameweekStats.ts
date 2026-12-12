@@ -1,10 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * player_gameweek_stats <- element-summary/{id}.history.
- * Уникальность по (element, fixture), а не (element, round):
- * иначе второй матч спаренного тура перезапишет первый.
- */
 export class CreatePlayerGameweekStats1792886400004 implements MigrationInterface {
   name = 'CreatePlayerGameweekStats1792886400004';
 

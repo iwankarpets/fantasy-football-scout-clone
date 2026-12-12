@@ -6,16 +6,13 @@ import { AnyEventDefinition, createEvent } from '@app/contracts';
 
 export interface OutboxAddOptions {
   correlationId?: string;
-  /** Для событий периодических джоб: повторная запись с тем же ключом игнорируется. */
   dedupKey?: string;
 }
 
+const INGESTION_SERVICE = 'ingestion-service';
+
 @Injectable()
 export class OutboxService {
-  /**
-   * Пишет событие в outbox через переданный manager, то есть в той же транзакции, что и данные.
-   * Возвращает false, если событие с таким dedup_key уже есть.
-   */
   async add<D extends AnyEventDefinition>(
     def: D,
     data: z.input<D['dataSchema']>,
@@ -24,12 +21,11 @@ export class OutboxService {
   ): Promise<boolean> {
     const id = randomUUID();
     const event = createEvent(def, data, {
-      source: 'ingestion-service',
+      source: INGESTION_SERVICE,
       eventId: id,
       correlationId: opts.correlationId,
     });
 
-    // clock_timestamp() (а не now()) сохраняет порядок записи внутри одной транзакции
     const rows: { n: number }[] = await manager.query(
       `WITH ins AS (
          INSERT INTO outbox_events (id, type, payload, created_at, dedup_key)

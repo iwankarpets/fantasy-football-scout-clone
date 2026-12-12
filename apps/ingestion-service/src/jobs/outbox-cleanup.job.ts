@@ -1,9 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-/** Сколько дней хранить уже отправленные события. */
 export const OUTBOX_RETENTION_DAYS = 7;
-/** События с dedup_key хранятся дольше: их строка защищает от повторной отправки. */
 export const OUTBOX_DEDUP_RETENTION_DAYS = 30;
 
 export interface OutboxCleanupResult {

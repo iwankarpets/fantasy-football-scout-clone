@@ -4,39 +4,46 @@ import { EntityManager, MoreThan, Repository } from 'typeorm';
 import { Gameweek } from '../../database/entities/gameweek.entity';
 import { upsertInChunks } from '../../database/upsert.util';
 
+const CONFLICT_COLUMNS = ['id'];
+
 @Injectable()
 export class GameweeksRepository {
-  constructor(@InjectRepository(Gameweek) private readonly repo: Repository<Gameweek>) {}
+  constructor(
+    @InjectRepository(Gameweek)
+    private readonly defaultRepository: Repository<Gameweek>,
+  ) {}
 
-  /** Передайте manager, чтобы выполнить upsert внутри внешней транзакции. */
   upsertMany(rows: Gameweek[], manager?: EntityManager): Promise<number> {
-    const repo = manager ? manager.getRepository(Gameweek) : this.repo;
-    return upsertInChunks(repo, rows, ['id']);
+    return upsertInChunks(this.repositoryFor(manager), rows, CONFLICT_COLUMNS);
   }
 
-  /** Номер текущего тура, а если его нет, следующего. В межсезонье может быть null. */
   async findCurrentOrNextId(manager?: EntityManager): Promise<number | null> {
-    const repo = manager ? manager.getRepository(Gameweek) : this.repo;
-    const row = await repo.findOne({
+    const gameweek = await this.repositoryFor(manager).findOne({
       where: [{ is_current: true }, { is_next: true }],
       order: { is_current: 'DESC', id: 'ASC' },
       select: { id: true },
     });
-    return row?.id ?? null;
+    return gameweek?.id ?? null;
   }
 
-  /** Тур с наименьшим deadline_time_epoch больше заданного момента (epoch в секундах). */
-  findNextDeadline(nowEpochSec: number): Promise<Gameweek | null> {
-    return this.repo.findOne({
-      where: { deadline_time_epoch: MoreThan(nowEpochSec) },
+  findNextDeadline(nowEpochSeconds: number): Promise<Gameweek | null> {
+    return this.defaultRepository.findOne({
+      where: { deadline_time_epoch: MoreThan(nowEpochSeconds) },
       order: { deadline_time_epoch: 'ASC' },
     });
   }
 
-  /** id тура -> был ли он завершён (finished && data_checked) до текущего upsert. */
   async findCompletionStates(manager?: EntityManager): Promise<Map<number, boolean>> {
-    const repo = manager ? manager.getRepository(Gameweek) : this.repo;
-    const rows = await repo.find({ select: { id: true, finished: true, data_checked: true } });
-    return new Map(rows.map((row) => [row.id, row.finished && row.data_checked]));
+    const gameweeks = await this.repositoryFor(manager).find({
+      select: { id: true, finished: true, data_checked: true },
+    });
+    return new Map(gameweeks.map((gameweek) => [gameweek.id, isCompleted(gameweek)]));
+  }
+
+  private repositoryFor(manager?: EntityManager): Repository<Gameweek> {
+    return manager ? manager.getRepository(Gameweek) : this.defaultRepository;
   }
 }
+
+const isCompleted = (gameweek: Pick<Gameweek, 'finished' | 'data_checked'>): boolean =>
+  gameweek.finished && gameweek.data_checked;

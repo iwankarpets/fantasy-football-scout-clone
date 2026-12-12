@@ -1,148 +1,157 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, FindOptionsSelect, MoreThanOrEqual, Repository } from 'typeorm';
-import { Player } from '../../database/entities/player.entity';
-import { Team } from '../../database/entities/team.entity';
-import { Gameweek } from '../../database/entities/gameweek.entity';
+import { Between, FindOptionsOrder, MoreThanOrEqual, Repository } from 'typeorm';
+import { ElementType } from '../../database/entities/element-type.entity';
 import { Fixture } from '../../database/entities/fixture.entity';
+import { Gameweek } from '../../database/entities/gameweek.entity';
 import { PlayerGameweekStats } from '../../database/entities/player-gameweek-stats.entity';
 import { PlayerSnapshot } from '../../database/entities/player-snapshot.entity';
-import { ElementType } from '../../database/entities/element-type.entity';
+import { Player } from '../../database/entities/player.entity';
+import { Team } from '../../database/entities/team.entity';
+import { selectFields } from '../../database/select-fields.util';
 
-// raw (jsonb) не отдаём: Analytics нужны только поля для расчётов
-const PLAYER_SELECT: FindOptionsSelect<Player> = {
-  id: true,
-  code: true,
-  team: true,
-  element_type: true,
-  first_name: true,
-  second_name: true,
-  web_name: true,
-  now_cost: true,
-  status: true,
-  chance_of_playing_next_round: true,
-  news: true,
-  news_added: true,
-  selected_by_percent: true,
-  form: true,
-  points_per_game: true,
-  total_points: true,
-  minutes: true,
-  starts: true,
-  goals_scored: true,
-  assists: true,
-  clean_sheets: true,
-  bps: true,
-  expected_goals: true,
-  expected_assists: true,
-  ict_index: true,
-  defensive_contribution: true,
-  ep_next: true,
-  ep_this: true,
-  cost_change_event: true,
-  cost_change_start: true,
-  transfers_in_event: true,
-  transfers_out_event: true,
-};
+const PLAYER_COLUMNS_WITHOUT_RAW = selectFields<Player>(
+  'id',
+  'code',
+  'team',
+  'element_type',
+  'first_name',
+  'second_name',
+  'web_name',
+  'now_cost',
+  'status',
+  'chance_of_playing_next_round',
+  'news',
+  'news_added',
+  'selected_by_percent',
+  'form',
+  'points_per_game',
+  'total_points',
+  'minutes',
+  'starts',
+  'goals_scored',
+  'assists',
+  'clean_sheets',
+  'bps',
+  'expected_goals',
+  'expected_assists',
+  'ict_index',
+  'defensive_contribution',
+  'ep_next',
+  'ep_this',
+  'cost_change_event',
+  'cost_change_start',
+  'transfers_in_event',
+  'transfers_out_event',
+);
 
-const TEAM_SELECT: FindOptionsSelect<Team> = {
-  id: true,
-  code: true,
-  name: true,
-  short_name: true,
-  strength_overall_home: true,
-  strength_overall_away: true,
-  strength_attack_home: true,
-  strength_attack_away: true,
-  strength_defence_home: true,
-  strength_defence_away: true,
-  played: true,
-  win: true,
-  draw: true,
-  loss: true,
-  points: true,
-  position: true,
-  form: true,
-  strength: true,
-};
+const TEAM_COLUMNS_WITHOUT_RAW = selectFields<Team>(
+  'id',
+  'code',
+  'name',
+  'short_name',
+  'strength_overall_home',
+  'strength_overall_away',
+  'strength_attack_home',
+  'strength_attack_away',
+  'strength_defence_home',
+  'strength_defence_away',
+  'played',
+  'win',
+  'draw',
+  'loss',
+  'points',
+  'position',
+  'form',
+  'strength',
+);
 
-const GAMEWEEK_SELECT: FindOptionsSelect<Gameweek> = {
-  id: true,
-  name: true,
-  deadline_time: true,
-  deadline_time_epoch: true,
-  finished: true,
-  data_checked: true,
-  is_previous: true,
-  is_current: true,
-  is_next: true,
-  release_time: true,
-  average_entry_score: true,
-  highest_score: true,
-  top_element: true,
-  most_selected: true,
-  most_transferred_in: true,
-  most_captained: true,
-  most_vice_captained: true,
-};
+const GAMEWEEK_COLUMNS_WITHOUT_RAW = selectFields<Gameweek>(
+  'id',
+  'name',
+  'deadline_time',
+  'deadline_time_epoch',
+  'finished',
+  'data_checked',
+  'is_previous',
+  'is_current',
+  'is_next',
+  'release_time',
+  'average_entry_score',
+  'highest_score',
+  'top_element',
+  'most_selected',
+  'most_transferred_in',
+  'most_captained',
+  'most_vice_captained',
+);
 
-const ELEMENT_TYPE_SELECT: FindOptionsSelect<ElementType> = {
-  id: true,
-  singular_name: true,
-  singular_name_short: true,
-  plural_name: true,
-  plural_name_short: true,
-  squad_select: true,
-  squad_min_play: true,
-  squad_max_play: true,
-  element_count: true,
-};
+const ELEMENT_TYPE_COLUMNS_WITHOUT_RAW = selectFields<ElementType>(
+  'id',
+  'singular_name',
+  'singular_name_short',
+  'plural_name',
+  'plural_name_short',
+  'squad_select',
+  'squad_min_play',
+  'squad_max_play',
+  'element_count',
+);
 
-/** Только чтение, для внутренней выдачи данных другим сервисам. */
+const ORDER_BY_ID: FindOptionsOrder<{ id: number }> = { id: 'ASC' };
+
 @Injectable()
 export class InternalReadRepository {
   constructor(
-    @InjectRepository(Player) private readonly players: Repository<Player>,
-    @InjectRepository(Team) private readonly teams: Repository<Team>,
-    @InjectRepository(Gameweek) private readonly gameweeks: Repository<Gameweek>,
-    @InjectRepository(Fixture) private readonly fixtures: Repository<Fixture>,
+    @InjectRepository(Player) private readonly playersRepository: Repository<Player>,
+    @InjectRepository(Team) private readonly teamsRepository: Repository<Team>,
+    @InjectRepository(Gameweek) private readonly gameweeksRepository: Repository<Gameweek>,
+    @InjectRepository(Fixture) private readonly fixturesRepository: Repository<Fixture>,
     @InjectRepository(PlayerGameweekStats)
-    private readonly stats: Repository<PlayerGameweekStats>,
-    @InjectRepository(PlayerSnapshot) private readonly snapshots: Repository<PlayerSnapshot>,
-    @InjectRepository(ElementType) private readonly elementTypes: Repository<ElementType>,
+    private readonly statsRepository: Repository<PlayerGameweekStats>,
+    @InjectRepository(PlayerSnapshot)
+    private readonly snapshotsRepository: Repository<PlayerSnapshot>,
+    @InjectRepository(ElementType)
+    private readonly elementTypesRepository: Repository<ElementType>,
   ) {}
 
   findPlayers(): Promise<Player[]> {
-    return this.players.find({ select: PLAYER_SELECT, order: { id: 'ASC' } });
+    return this.playersRepository.find({ select: PLAYER_COLUMNS_WITHOUT_RAW, order: ORDER_BY_ID });
   }
 
   findTeams(): Promise<Team[]> {
-    return this.teams.find({ select: TEAM_SELECT, order: { id: 'ASC' } });
+    return this.teamsRepository.find({ select: TEAM_COLUMNS_WITHOUT_RAW, order: ORDER_BY_ID });
   }
 
   findGameweeks(): Promise<Gameweek[]> {
-    return this.gameweeks.find({ select: GAMEWEEK_SELECT, order: { id: 'ASC' } });
+    return this.gameweeksRepository.find({
+      select: GAMEWEEK_COLUMNS_WITHOUT_RAW,
+      order: ORDER_BY_ID,
+    });
   }
 
   findFixtures(): Promise<Fixture[]> {
-    return this.fixtures.find({ order: { id: 'ASC' } });
+    return this.fixturesRepository.find({ order: ORDER_BY_ID });
   }
 
   findStats(roundFrom: number, roundTo: number): Promise<PlayerGameweekStats[]> {
-    return this.stats.find({
+    return this.statsRepository.find({
       where: { round: Between(roundFrom, roundTo) },
       order: { round: 'ASC', id: 'ASC' },
     });
   }
 
   findSnapshotsSince(since: Date): Promise<PlayerSnapshot[]> {
-    return this.snapshots.find({
+    return this.snapshotsRepository.find({
       where: { captured_at: MoreThanOrEqual(since) },
       order: { player_id: 'ASC', captured_at: 'ASC' },
     });
   }
 
   findElementTypes(): Promise<ElementType[]> {
-    return this.elementTypes.find({ select: ELEMENT_TYPE_SELECT, order: { id: 'ASC' } });
+    return this.elementTypesRepository.find({
+      select: ELEMENT_TYPE_COLUMNS_WITHOUT_RAW,
+      order: ORDER_BY_ID,
+    });
   }
 }

@@ -13,7 +13,7 @@ export function mapFixture(item: ApiFplFixture, now: Date): Fixture {
   row.kickoff_time = item.kickoff_time ? new Date(item.kickoff_time) : null;
   row.team_h_difficulty = item.team_h_difficulty;
   row.team_a_difficulty = item.team_a_difficulty;
-  row.started = item.started; // null остаётся null
+  row.started = item.started;
   row.finished = item.finished;
   row.finished_provisional = item.finished_provisional;
   row.minutes = item.minutes;

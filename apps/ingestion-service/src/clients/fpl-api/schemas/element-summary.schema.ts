@@ -20,14 +20,10 @@ export const elementHistoryItemSchema = z.object({
   yellow_cards: int,
   red_cards: int,
   total_points: int,
-
-  // API отдаёт строками ("0.20"), к числу приводим в mapper
   expected_goals: z.string(),
   expected_assists: z.string(),
   expected_goal_involvements: z.string(),
   expected_goals_conceded: z.string(),
-
-  // цена (в десятых), владельцы и трансферы на момент тура
   value: int,
   selected: int,
   transfers_in: int,
@@ -36,7 +32,7 @@ export const elementHistoryItemSchema = z.object({
 });
 
 export const elementSummarySchema = z.object({
-  history: z.array(elementHistoryItemSchema), // пустой у игрока без матчей
+  history: z.array(elementHistoryItemSchema),
 });
 
 export type ApiFplElementHistoryItem = z.infer<typeof elementHistoryItemSchema>;

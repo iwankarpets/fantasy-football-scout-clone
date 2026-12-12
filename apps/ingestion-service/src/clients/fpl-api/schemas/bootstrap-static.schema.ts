@@ -1,10 +1,4 @@
 import { z } from 'zod';
-
-/**
- * Проверяем только то, что реально используем. passthrough() оставляет
- * остальные поля, чтобы целый объект попал в колонку raw.
- * FPL отдаёт многие числа строкой, поэтому numLike = string | number.
- */
 const numLike = z.union([z.string(), z.number()]);
 
 export const teamSchema = z

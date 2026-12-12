@@ -1,12 +1,33 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
-
+import { ReportReadyV1 } from '@app/contracts';
 import { OutboxService } from '../../events/outbox/outbox.service';
 import { TeamDifficultyService } from '../fixtures/team-difficulty.service';
 import { buildReport } from './reports.builder';
-import { ReportPayload, StoredReport } from './reports.types';
 import { ReportsRepository } from './reports.repository';
-import { ReportReadyV1 } from '@app/contracts';
+import { ReportPayload, ReportPlayer, ReportTeamFixture, StoredReport } from './reports.types';
+
+const REPORT_DIFFICULTY_HORIZON = 3;
+
+type TeamDifficulty = Awaited<ReturnType<TeamDifficultyService['listLatest']>>[number];
+
+interface BuiltReport {
+  gameweek: number;
+  payload: ReportPayload;
+}
+
+const toReportTeam = (team: TeamDifficulty): ReportTeamFixture => ({
+  team_id: team.team_id,
+  team_short_name: team.team_short_name,
+  difficulty: team.difficulty,
+  has_double: team.has_double,
+  has_blank: team.has_blank,
+});
+
+const hasAnyScore = (players: readonly ReportPlayer[]): boolean =>
+  players.some((player) => player.score !== null);
+
+const reportReadyDedupKey = (gameweek: number): string => `report.ready:${gameweek}`;
 
 @Injectable()
 export class ReportsService {
@@ -14,60 +35,66 @@ export class ReportsService {
 
   constructor(
     private readonly repository: ReportsRepository,
-    private readonly difficulty: TeamDifficultyService,
+    private readonly teamDifficultyService: TeamDifficultyService,
     private readonly outbox: OutboxService,
   ) {}
 
-  /** Строит разбор ближайшего тура заново и сохраняет; повторный вызов перезаписывает. Без рассылки. */
   async generate(): Promise<StoredReport> {
-    const { gameweek, payload } = await this.build();
-    const stored = await this.repository.upsert(gameweek, payload);
-    this.logger.log(`report generated for gameweek ${gameweek}, id=${stored.id}`);
-    return stored;
+    const { gameweek, report } = await this.buildAndStore();
+    this.logger.log(`report generated for gameweek ${gameweek}, id=${report.id}`);
+    return report;
   }
 
-  /**
-   * То же, но отчёт и событие report.ready пишутся в переданной транзакции.
-   * Ключ дедупликации гарантирует одно объявление на тур, даже если дедлайн-событие придёт повторно.
-   */
   async generateAndAnnounce(manager: EntityManager, correlationId?: string): Promise<StoredReport> {
-    const { gameweek, payload } = await this.build();
-    const stored = await this.repository.upsert(gameweek, payload, manager);
+    const { gameweek, report } = await this.buildAndStore(manager);
+
     await this.outbox.add(
       ReportReadyV1,
-      { gameweek_number: gameweek, report_id: Number(stored.id) },
+      { gameweek_number: gameweek, report_id: Number(report.id) },
       manager,
-      { correlationId, dedupKey: `report.ready:${gameweek}` },
+      { correlationId, dedupKey: reportReadyDedupKey(gameweek) },
     );
-    this.logger.log(`report generated and announced for gameweek ${gameweek}, id=${stored.id}`);
-    return stored;
+
+    this.logger.log(`report generated and announced for gameweek ${gameweek}, id=${report.id}`);
+    return report;
   }
 
-  /** Разбор ближайшего тура; если его ещё нет, создаётся по первому запросу. */
   async getLatest(): Promise<StoredReport> {
-    const gameweek = await this.repository.targetGameweek();
-    if (gameweek !== null) {
-      return (await this.repository.findByGameweek(gameweek)) ?? this.generate();
+    const targetGameweek = await this.repository.findTargetGameweek();
+
+    if (targetGameweek !== null) {
+      const existingReport = await this.repository.findByGameweek(targetGameweek);
+      return existingReport ?? this.generate();
     }
-    const last = await this.repository.findLatestStored();
-    if (!last) {
+
+    const latestStoredReport = await this.repository.findLatestStored();
+    if (!latestStoredReport) {
       throw new NotFoundException('No reports yet');
     }
-    return last;
+    return latestStoredReport;
   }
 
-  private async build(): Promise<{ gameweek: number; payload: ReportPayload }> {
-    const gameweek = await this.repository.targetGameweek();
+  private async buildAndStore(
+    manager?: EntityManager,
+  ): Promise<{ gameweek: number; report: StoredReport }> {
+    const { gameweek, payload } = await this.buildPayload();
+    const report = await this.repository.upsertReport(gameweek, payload, manager);
+    return { gameweek, report };
+  }
+
+  private async buildPayload(): Promise<BuiltReport> {
+    const gameweek = await this.repository.findTargetGameweek();
     if (gameweek === null) {
       throw new NotFoundException('No upcoming gameweek');
     }
 
-    const [metricsGameweek, players, teams] = await Promise.all([
-      this.repository.metricsGameweek(),
-      this.repository.loadPlayers(gameweek),
-      this.difficulty.list(3),
+    const [metricsGameweek, players, teamsDifficulty] = await Promise.all([
+      this.repository.findLatestMetricsGameweek(),
+      this.repository.findPlayersWithMetrics(gameweek),
+      this.teamDifficultyService.listLatest(REPORT_DIFFICULTY_HORIZON),
     ]);
-    if (!players.some((p) => p.score !== null)) {
+
+    if (!hasAnyScore(players)) {
       throw new NotFoundException('Metrics are not calculated yet');
     }
 
@@ -75,14 +102,9 @@ export class ReportsService {
       gameweek,
       metricsGameweek,
       players,
-      teams: teams.map((t) => ({
-        team_id: t.team_id,
-        team_short_name: t.team_short_name,
-        difficulty: t.difficulty,
-        has_double: t.has_double,
-        has_blank: t.has_blank,
-      })),
+      teams: teamsDifficulty.map(toReportTeam),
     });
+
     return { gameweek, payload };
   }
 }

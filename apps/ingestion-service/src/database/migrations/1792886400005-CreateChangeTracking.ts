@@ -1,6 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/** player_snapshots (суточные копии) и player_changes (журнал изменений). */
 export class CreateChangeTracking1792886400005 implements MigrationInterface {
   name = 'CreateChangeTracking1792886400005';
 

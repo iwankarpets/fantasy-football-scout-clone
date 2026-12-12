@@ -1,19 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { ApiFplElementHistoryItem } from '../../clients/fpl-api/schemas/element-summary.schema';
-import { PlayerGameweekStatsRepository } from './player-gameweek-stats.repository';
 import { mapPlayerGameweekStats } from './player-gameweek-stats.mapper';
+import { PlayerGameweekStatsRepository } from './player-gameweek-stats.repository';
 
 @Injectable()
 export class PlayerGameweekStatsService {
-  constructor(private readonly repository: PlayerGameweekStatsRepository) {}
+  constructor(private readonly statsRepository: PlayerGameweekStatsRepository) {}
 
-  /** history одного игрока → upsert по (element, fixture). Возвращает число строк. */
-  upsertFromApi(items: ApiFplElementHistoryItem[], manager?: EntityManager): Promise<number> {
-    const now = new Date();
-    return this.repository.upsertMany(
-      items.map((item) => mapPlayerGameweekStats(item, now)),
-      manager,
-    );
+  upsertFromApi(
+    apiHistoryItems: ApiFplElementHistoryItem[],
+    manager?: EntityManager,
+  ): Promise<number> {
+    const syncedAt = new Date();
+    const rows = apiHistoryItems.map((apiItem) => mapPlayerGameweekStats(apiItem, syncedAt));
+    return this.statsRepository.upsertMany(rows, manager);
   }
 }

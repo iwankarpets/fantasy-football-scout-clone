@@ -1,14 +1,18 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
-import { PlayerSnapshotsService } from '../modules/snapshots/player-snapshots.service';
-import { PlayersService } from '../modules/players/players.service';
-import { SyncRunsService } from '../modules/sync-runs/sync-runs.service';
 import { randomUUID } from 'crypto';
+import { Injectable, Logger } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
 import { SnapshotReadyV1 } from '@app/contracts';
 import { OutboxService } from '../events/outbox/outbox.service';
 import { GameweeksService } from '../modules/gameweeks/gameweeks.service';
+import { PlayersService } from '../modules/players/players.service';
+import { PlayerSnapshotsService } from '../modules/snapshots/player-snapshots.service';
+import { SyncRunsService } from '../modules/sync-runs/sync-runs.service';
+import { z } from 'zod';
 
-const ENDPOINT = 'daily-snapshot';
+type SnapshotReadyData = z.input<(typeof SnapshotReadyV1)['dataSchema']>;
+
+const SYNC_RUN_ENDPOINT = 'daily-snapshot';
+const UPDATED_SNAPSHOT_KEYS: SnapshotReadyData['updated'] = ['player_snapshots'];
 
 export interface DailySnapshotResult {
   runId: number;
@@ -16,70 +20,121 @@ export interface DailySnapshotResult {
   count?: number;
 }
 
-/**
- * Daily snapshot of key player fields (price, status, chance of playing, ownership).
- * Reads from the players table, does not make requests to the FPL API.
- * One snapshot is created per day (UTC); force=true replaces today's snapshot.
- */
+interface DailySnapshotOptions {
+  force?: boolean;
+}
+
+interface ReplaceSnapshotParams {
+  runId: number;
+  correlationId: string;
+  snapshotTime: Date;
+  players: Awaited<ReturnType<PlayersService['getForSnapshot']>>;
+  replaceExisting: boolean;
+}
+
+const errorMessageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 @Injectable()
 export class DailySnapshotJob {
   private readonly logger = new Logger(DailySnapshotJob.name);
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly syncRuns: SyncRunsService,
-    private readonly players: PlayersService,
-    private readonly snapshots: PlayerSnapshotsService,
-    private readonly gameweeks: GameweeksService,
-    private readonly outbox: OutboxService,
+    private readonly syncRunsService: SyncRunsService,
+    private readonly playersService: PlayersService,
+    private readonly snapshotsService: PlayerSnapshotsService,
+    private readonly gameweeksService: GameweeksService,
+    private readonly outboxService: OutboxService,
   ) {}
 
-  async run(opts: { force?: boolean } = {}): Promise<DailySnapshotResult> {
-    const runId = await this.syncRuns.start(ENDPOINT);
-    const correlationId = randomUUID();
+  async run(options: DailySnapshotOptions = {}): Promise<DailySnapshotResult> {
+    const runId = await this.syncRunsService.start(SYNC_RUN_ENDPOINT);
 
     try {
-      const now = new Date();
-      const exists = await this.snapshots.hasForDay(now);
-
-      if (exists && !opts.force) {
-        await this.syncRuns.finish(runId, { status: 'skipped' });
-        this.logger.log('Snapshot for today already exists, skipping');
-        return { runId, status: 'skipped' };
-      }
-
-      const players = await this.players.getForSnapshot();
-      if (players.length === 0) {
-        throw new Error('The players table is empty: run sync/bootstrap first');
-      }
-
-      // Deleting the old and inserting the new in a single transaction
-      const count = await this.dataSource.transaction(async (manager) => {
-        if (exists) {
-          await this.snapshots.deleteForDay(now, manager);
-        }
-        const count = await this.snapshots.createFromPlayers(players, now, manager);
-        await this.syncRuns.finish(runId, { status: 'success', itemsCount: count }, manager);
-        await this.outbox.add(
-          SnapshotReadyV1,
-          {
-            gameweek_number: await this.gameweeks.currentOrNextNumber(manager),
-            updated: ['player_snapshots'],
-            sync_run_id: runId,
-          },
-          manager,
-          { correlationId },
-        );
-        return count;
-      });
-
-      this.logger.log(`Snapshot ready: ${count} players`);
-      return { runId, status: 'success', count };
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      await this.syncRuns.finish(runId, { status: 'failed', error: message });
-      this.logger.error(`daily-snapshot failed: ${message}`);
-      throw e;
+      return await this.createSnapshot(runId, options.force ?? false);
+    } catch (error) {
+      await this.recordFailure(runId, error);
+      throw error;
     }
+  }
+
+  private async createSnapshot(runId: number, force: boolean): Promise<DailySnapshotResult> {
+    const snapshotTime = new Date();
+    const snapshotExists = await this.snapshotsService.hasForDay(snapshotTime);
+
+    if (snapshotExists && !force) {
+      return this.recordSkipped(runId);
+    }
+
+    const players = await this.playersService.getForSnapshot();
+    if (players.length === 0) {
+      throw new Error('The players table is empty: run sync/bootstrap first');
+    }
+
+    const count = await this.replaceSnapshot({
+      runId,
+      correlationId: randomUUID(),
+      snapshotTime,
+      players,
+      replaceExisting: snapshotExists,
+    });
+
+    this.logger.log(`Snapshot ready: ${count} players`);
+    return { runId, status: 'success', count };
+  }
+
+  private replaceSnapshot(params: ReplaceSnapshotParams): Promise<number> {
+    const { runId, correlationId, snapshotTime, players, replaceExisting } = params;
+
+    return this.dataSource.transaction(async (manager: EntityManager) => {
+      if (replaceExisting) {
+        await this.snapshotsService.deleteForDay(snapshotTime, manager);
+      }
+
+      const createdCount = await this.snapshotsService.createFromPlayers(
+        players,
+        snapshotTime,
+        manager,
+      );
+
+      await this.syncRunsService.finish(
+        runId,
+        { status: 'success', itemsCount: createdCount },
+        manager,
+      );
+      await this.announceSnapshotReady(runId, correlationId, manager);
+
+      return createdCount;
+    });
+  }
+
+  private async announceSnapshotReady(
+    runId: number,
+    correlationId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await this.outboxService.add(
+      SnapshotReadyV1,
+      {
+        gameweek_number: await this.gameweeksService.currentOrNextNumber(manager),
+        updated: UPDATED_SNAPSHOT_KEYS,
+        sync_run_id: runId,
+      },
+      manager,
+      { correlationId },
+    );
+  }
+
+  private async recordSkipped(runId: number): Promise<DailySnapshotResult> {
+    await this.syncRunsService.finish(runId, { status: 'skipped' });
+    this.logger.log('Snapshot for today already exists, skipping');
+    return { runId, status: 'skipped' };
+  }
+
+  private async recordFailure(runId: number, error: unknown): Promise<void> {
+    const message = errorMessageOf(error);
+    await this.syncRunsService.finish(runId, { status: 'failed', error: message });
+    this.logger.error(`daily-snapshot failed: ${message}`);
   }
 }

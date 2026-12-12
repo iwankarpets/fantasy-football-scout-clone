@@ -21,11 +21,11 @@ export class IngestionProcessor extends WorkerHost {
   private readonly logger = new Logger(IngestionProcessor.name);
 
   constructor(
-    private readonly bootstrap: SyncBootstrapJob,
-    private readonly fixtures: SyncFixturesJob,
-    private readonly snapshot: DailySnapshotJob,
-    private readonly history: SyncPlayerHistoryJob,
-    private readonly outboxCleanup: OutboxCleanupJob,
+    private readonly bootstrapJob: SyncBootstrapJob,
+    private readonly fixturesJob: SyncFixturesJob,
+    private readonly snapshotJob: DailySnapshotJob,
+    private readonly historyJob: SyncPlayerHistoryJob,
+    private readonly outboxCleanupJob: OutboxCleanupJob,
   ) {
     super();
   }
@@ -34,15 +34,15 @@ export class IngestionProcessor extends WorkerHost {
     this.logger.log(`Job ${job.name} (attempt ${job.attemptsMade + 1})`);
     switch (job.name) {
       case JOB_SYNC_BOOTSTRAP:
-        return this.bootstrap.run();
+        return this.bootstrapJob.run();
       case JOB_SYNC_FIXTURES:
-        return this.fixtures.run();
+        return this.fixturesJob.run();
       case JOB_DAILY_SNAPSHOT:
-        return this.snapshot.run();
+        return this.snapshotJob.run();
       case JOB_SYNC_PLAYER_HISTORY:
-        return this.history.run({ onlyNewMatches: true });
+        return this.historyJob.run({ onlyNewMatches: true });
       case JOB_OUTBOX_CLEANUP:
-        return this.outboxCleanup.run();
+        return this.outboxCleanupJob.run();
       default:
         throw new Error(`Unknown job: ${job.name}`);
     }

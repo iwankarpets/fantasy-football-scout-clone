@@ -1,9 +1,8 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { timingSafeEqual } from 'crypto';
-import { AccessDeniedException } from '@app/common'; // TODO: поправьте путь под ваш алиас libs
+import { AccessDeniedException } from '@app/common';
 
-/** Проверяет служебный ключ в заголовке x-internal-key. Пустой ключ в конфиге = всё закрыто. */
 @Injectable()
 export class InternalApiKeyGuard implements CanActivate {
   private readonly expectedKey: Buffer;

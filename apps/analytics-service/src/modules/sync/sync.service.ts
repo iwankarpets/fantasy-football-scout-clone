@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import {
   IngestionApiClient,
   MAX_ROUND_SPAN,
 } from '../../clients/ingestion-api/ingestion-api.client';
-
+import { bulkUpsert } from './bulk.upsert';
 import {
   ELEMENT_TYPES,
   FIXTURES,
@@ -13,58 +13,67 @@ import {
   PLAYERS,
   TEAMS,
 } from './sync.tables';
-import { bulkUpsert } from './bulk.upsert';
+import { HistorySyncResult, SyncResult, SyncScope } from './sync.types';
 
-export interface SyncScope {
-  /** Справочники: типы позиций, команды, туры, игроки, матчи. */
-  reference: boolean;
-  /** История игроков по матчам. */
-  history: boolean;
-  /** Перезагрузить историю с 1-го тура, а не с последнего загруженного. */
-  fullHistory?: boolean;
+interface RoundRange {
+  start: number;
+  end: number;
 }
 
-export interface SyncResult {
-  reference?: Record<string, number>;
-  history?: { rows: number; from: number | null; to: number | null };
-  durationMs: number;
-}
+const FIRST_ROUND = 1;
+const REFERENCE_UPDATE_KEYS: readonly string[] = ['teams', 'gameweeks', 'players', 'fixtures'];
+const HISTORY_UPDATE_KEY = 'player_history';
 
-const REFERENCE_KEYS = ['teams', 'gameweeks', 'players', 'fixtures'];
+const NOTHING_SYNCED: HistorySyncResult = { rows: 0, from: null, to: null };
 
-/** Что синхронизировать по полю updated из события snapshot.ready. */
+const LAST_SYNCABLE_GAMEWEEK_SQL = `
+  SELECT max(id) AS "gameweek" FROM gameweeks_read WHERE finished OR is_current`;
+
+const LAST_LOADED_ROUND_SQL = `
+  SELECT max(round) AS "round" FROM player_gameweek_stats_read`;
+
 export function scopeFromUpdated(updated: readonly string[]): SyncScope {
   return {
-    reference: REFERENCE_KEYS.some((k) => updated.includes(k)),
-    history: updated.includes('player_history'),
+    reference: REFERENCE_UPDATE_KEYS.some((key) => updated.includes(key)),
+    history: updated.includes(HISTORY_UPDATE_KEY),
   };
+}
+
+function resolveHistoryStartRound(lastLoadedRound: number | null, fullHistory: boolean): number {
+  if (fullHistory || lastLoadedRound === null) {
+    return FIRST_ROUND;
+  }
+  return Math.max(FIRST_ROUND, lastLoadedRound - 1);
+}
+
+function splitIntoRoundRanges(fromRound: number, toRound: number): RoundRange[] {
+  const ranges: RoundRange[] = [];
+  for (let start = fromRound; start <= toRound; start += MAX_ROUND_SPAN) {
+    ranges.push({ start, end: Math.min(toRound, start + MAX_ROUND_SPAN - 1) });
+  }
+  return ranges;
 }
 
 @Injectable()
 export class SyncService {
   private readonly logger = new Logger(SyncService.name);
-  /** Синхронизации выполняются строго по очереди, чтобы не писать в одни таблицы параллельно. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private previousSync: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly ds: DataSource,
-    private readonly ingestion: IngestionApiClient,
+    private readonly dataSource: DataSource,
+    private readonly ingestionClient: IngestionApiClient,
   ) {}
 
   run(scope: SyncScope): Promise<SyncResult> {
-    const next = this.queue.then(
-      () => this.doRun(scope),
-      () => this.doRun(scope),
-    );
-    this.queue = next.catch(() => undefined);
-    return next;
+    const sync = this.previousSync.then(() => this.performSync(scope));
+    this.previousSync = sync.catch(() => undefined);
+    return sync;
   }
 
-  private async doRun(scope: SyncScope): Promise<SyncResult> {
-    const started = Date.now();
+  private async performSync(scope: SyncScope): Promise<SyncResult> {
+    const startedAt = Date.now();
     const result: SyncResult = { durationMs: 0 };
 
-    // Сначала справочники: границы истории берутся из gameweeks_read.
     if (scope.reference) {
       result.reference = await this.syncReference();
     }
@@ -72,62 +81,62 @@ export class SyncService {
       result.history = await this.syncHistory(scope.fullHistory ?? false);
     }
 
-    result.durationMs = Date.now() - started;
+    result.durationMs = Date.now() - startedAt;
     this.logger.log(`sync finished: ${JSON.stringify(result)}`);
     return result;
   }
 
-  /** Справочники грузятся целиком и пишутся одной транзакцией. */
   private async syncReference(): Promise<Record<string, number>> {
     const [elementTypes, teams, gameweeks, players, fixtures] = await Promise.all([
-      this.ingestion.elementTypes(),
-      this.ingestion.teams(),
-      this.ingestion.gameweeks(),
-      this.ingestion.players(),
-      this.ingestion.fixtures(),
+      this.ingestionClient.elementTypes(),
+      this.ingestionClient.teams(),
+      this.ingestionClient.gameweeks(),
+      this.ingestionClient.players(),
+      this.ingestionClient.fixtures(),
     ]);
 
-    return this.ds.transaction(async (m) => ({
-      element_types: await bulkUpsert(m, ELEMENT_TYPES, elementTypes),
-      teams: await bulkUpsert(m, TEAMS, teams),
-      gameweeks: await bulkUpsert(m, GAMEWEEKS, gameweeks),
-      players: await bulkUpsert(m, PLAYERS, players),
-      fixtures: await bulkUpsert(m, FIXTURES, fixtures),
+    return this.dataSource.transaction(async (manager) => ({
+      element_types: await bulkUpsert(manager, ELEMENT_TYPES, elementTypes),
+      teams: await bulkUpsert(manager, TEAMS, teams),
+      gameweeks: await bulkUpsert(manager, GAMEWEEKS, gameweeks),
+      players: await bulkUpsert(manager, PLAYERS, players),
+      fixtures: await bulkUpsert(manager, FIXTURES, fixtures),
     }));
   }
 
-  /**
-   * История идёт пачками по MAX_ROUND_SPAN туров. По умолчанию грузится с тура,
-   * предшествующего последнему загруженному (на случай правок очков), до
-   * последнего завершённого или текущего тура. Каждая пачка пишется своей
-   * транзакцией, поэтому прерванная загрузка продолжится с того же места.
-   */
-  private async syncHistory(full: boolean): Promise<{
-    rows: number;
-    from: number | null;
-    to: number | null;
-  }> {
-    const [{ upto }] = await this.ds.query(
-      `SELECT max(id) AS upto FROM gameweeks_read WHERE finished OR is_current`,
-    );
-    if (upto === null) {
-      return { rows: 0, from: null, to: null };
+  private async syncHistory(fullHistory: boolean): Promise<HistorySyncResult> {
+    const lastSyncableGameweek = await this.findLastSyncableGameweek();
+    if (lastSyncableGameweek === null) {
+      return NOTHING_SYNCED;
     }
 
-    const [{ last }] = await this.ds.query(
-      `SELECT max(round) AS last FROM player_gameweek_stats_read`,
-    );
-    const from: number = full || last === null ? 1 : Math.max(1, last - 1);
-    if (from > upto) {
-      return { rows: 0, from: null, to: null };
+    const lastLoadedRound = await this.findLastLoadedRound();
+    const fromRound = resolveHistoryStartRound(lastLoadedRound, fullHistory);
+    if (fromRound > lastSyncableGameweek) {
+      return NOTHING_SYNCED;
     }
 
     let rows = 0;
-    for (let start = from; start <= upto; start += MAX_ROUND_SPAN) {
-      const end = Math.min(upto, start + MAX_ROUND_SPAN - 1);
-      const batch = await this.ingestion.playerStats(start, end);
-      rows += await this.ds.transaction((m) => bulkUpsert(m, PLAYER_GAMEWEEK_STATS, batch));
+    for (const range of splitIntoRoundRanges(fromRound, lastSyncableGameweek)) {
+      rows += await this.loadRoundRange(range);
     }
-    return { rows, from, to: upto };
+    return { rows, from: fromRound, to: lastSyncableGameweek };
+  }
+
+  private async loadRoundRange({ start, end }: RoundRange): Promise<number> {
+    const stats = await this.ingestionClient.playerStats(start, end);
+    return this.dataSource.transaction((manager: EntityManager) =>
+      bulkUpsert(manager, PLAYER_GAMEWEEK_STATS, stats),
+    );
+  }
+
+  private async findLastSyncableGameweek(): Promise<number | null> {
+    const [{ gameweek }] = await this.dataSource.query(LAST_SYNCABLE_GAMEWEEK_SQL);
+    return gameweek;
+  }
+
+  private async findLastLoadedRound(): Promise<number | null> {
+    const [{ round }] = await this.dataSource.query(LAST_LOADED_ROUND_SQL);
+    return round;
   }
 }

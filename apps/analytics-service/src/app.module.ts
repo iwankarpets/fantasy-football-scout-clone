@@ -3,10 +3,12 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MessagingModule } from '@app/messaging';
 import configuration from './config/configuration';
-import { SyncModule } from './modules/sync/sync.module';
-import { PlayersModule } from './modules/players/players.module';
+import { createMessagingOptions } from './config/messaging.config';
+import { createTypeOrmOptions } from './config/typeorm.config';
 import { CompareModule } from './modules/compare/compare.module';
+import { PlayersModule } from './modules/players/players.module';
 import { ReportsModule } from './modules/report/reports.module';
+import { SyncModule } from './modules/sync/sync.module';
 
 @Module({
   imports: [
@@ -17,22 +19,11 @@ import { ReportsModule } from './modules/report/reports.module';
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres' as const,
-        host: config.get<string>('database.host'),
-        port: config.get<number>('database.port'),
-        username: config.get<string>('database.username'),
-        password: config.get<string>('database.password'),
-        database: config.get<string>('database.name'),
-        autoLoadEntities: true,
-        synchronize: false,
-      }),
+      useFactory: createTypeOrmOptions,
     }),
     MessagingModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        url: config.getOrThrow<string>('rabbitmq.url'),
-      }),
+      useFactory: createMessagingOptions,
     }),
     PlayersModule,
     SyncModule,

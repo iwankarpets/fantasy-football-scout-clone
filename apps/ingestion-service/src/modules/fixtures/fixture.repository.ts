@@ -4,13 +4,17 @@ import { EntityManager, Repository } from 'typeorm';
 import { Fixture } from '../../database/entities/fixture.entity';
 import { upsertInChunks } from '../../database/upsert.util';
 
+const CONFLICT_COLUMNS = ['id'];
+
 @Injectable()
 export class FixturesRepository {
-  constructor(@InjectRepository(Fixture) private readonly repo: Repository<Fixture>) {}
+  constructor(
+    @InjectRepository(Fixture)
+    private readonly defaultRepository: Repository<Fixture>,
+  ) {}
 
-  /** Передайте manager, чтобы выполнить upsert внутри внешней транзакции. */
   upsertMany(rows: Fixture[], manager?: EntityManager): Promise<number> {
-    const repo = manager ? manager.getRepository(Fixture) : this.repo;
-    return upsertInChunks(repo, rows, ['id']);
+    const repository = manager ? manager.getRepository(Fixture) : this.defaultRepository;
+    return upsertInChunks(repository, rows, CONFLICT_COLUMNS);
   }
 }

@@ -1,19 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
-import { FixturesRepository } from './fixture.repository';
-import { mapFixture } from './fixture.mapper';
 import { ApiFplFixture } from '../../clients/fpl-api/schemas/fixtures.schema';
+import { mapFixture } from './fixture.mapper';
+import { FixturesRepository } from './fixture.repository';
 
 @Injectable()
 export class FixturesService {
-  constructor(private readonly repository: FixturesRepository) {}
+  constructor(private readonly fixturesRepository: FixturesRepository) {}
 
-  /** Приводит ответ API к строкам и делает upsert по id. Возвращает число строк. */
-  upsertFromApi(items: ApiFplFixture[], manager?: EntityManager): Promise<number> {
-    const now = new Date();
-    return this.repository.upsertMany(
-      items.map((item) => mapFixture(item, now)),
-      manager,
-    );
+  upsertFromApi(apiFixtures: ApiFplFixture[], manager?: EntityManager): Promise<number> {
+    const syncedAt = new Date();
+    const rows = apiFixtures.map((apiFixture) => mapFixture(apiFixture, syncedAt));
+    return this.fixturesRepository.upsertMany(rows, manager);
   }
 }

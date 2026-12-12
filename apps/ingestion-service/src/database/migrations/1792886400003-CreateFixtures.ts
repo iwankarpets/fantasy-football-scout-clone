@@ -1,9 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/**
- * fixtures <- только глобальный /fixtures/.
- * Массив stats не хранится: источник истины по игроку это element-summary.history.
- */
 export class CreateFixtures1792886400003 implements MigrationInterface {
   name = 'CreateFixtures1792886400003';
 

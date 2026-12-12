@@ -1,11 +1,4 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-
-/**
- * players <- bootstrap-static.elements.
- * Строковые поля API (form, selected_by_percent, expected_*, ict_index, ep_*)
- * хранятся как numeric: приведение делает код при записи.
- * FK на teams/element_types намеренно нет (порядок загрузки, см. README).
- */
 export class CreatePlayers1792886400002 implements MigrationInterface {
   name = 'CreatePlayers1792886400002';
 

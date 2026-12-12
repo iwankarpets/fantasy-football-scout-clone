@@ -5,15 +5,23 @@ import { PlayerGameweekStats } from '../../database/entities/player-gameweek-sta
 import { upsertInChunks } from '../../database/upsert.util';
 import { PlayerGameweekStatsRow } from './player-gameweek-stats.mapper';
 
+const PLAYER_FIXTURE_CONFLICT_COLUMNS = ['element', 'fixture'];
+
 @Injectable()
 export class PlayerGameweekStatsRepository {
   constructor(
-    @InjectRepository(PlayerGameweekStats) private readonly repo: Repository<PlayerGameweekStats>,
+    @InjectRepository(PlayerGameweekStats)
+    private readonly defaultRepository: Repository<PlayerGameweekStats>,
   ) {}
 
-  /** Конфликт по (element, fixture): так спаренные туры дают две строки, а не перезапись. */
   upsertMany(rows: PlayerGameweekStatsRow[], manager?: EntityManager): Promise<number> {
-    const repo = manager ? manager.getRepository(PlayerGameweekStats) : this.repo;
-    return upsertInChunks(repo, rows as PlayerGameweekStats[], ['element', 'fixture']);
+    const repository = manager
+      ? manager.getRepository(PlayerGameweekStats)
+      : this.defaultRepository;
+    return upsertInChunks(
+      repository,
+      rows as PlayerGameweekStats[],
+      PLAYER_FIXTURE_CONFLICT_COLUMNS,
+    );
   }
 }

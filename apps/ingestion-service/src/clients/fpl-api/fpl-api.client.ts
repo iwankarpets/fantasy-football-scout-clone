@@ -6,126 +6,148 @@ import {
   AppException,
   UpstreamBadResponseException,
   UpstreamUnavailableException,
-} from '@app/common'; // TODO: adjust the path for your libs alias
-import { bootstrapStaticSchema, BootstrapStatic } from './schemas/bootstrap-static.schema';
-import { fixturesSchema, ApiFplFixture } from './schemas/fixtures.schema';
+} from '@app/common';
 import { ApiFplElementSummary, elementSummarySchema } from './schemas/element-summary.schema';
+import { ApiFplFixture, fixturesSchema } from './schemas/fixtures.schema';
+import { BootstrapStatic, bootstrapStaticSchema } from './schemas/bootstrap-static.schema';
 
 export interface FplResponse<T> {
   data: T;
   hash: string;
 }
 
-const SERVICE = 'FPL API';
+interface RawResponse {
+  text: string;
+  hash: string;
+}
+
+const UPSTREAM_SERVICE_NAME = 'FPL API';
 const MAX_ATTEMPTS = 4;
-const TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 const BACKOFF_BASE_MS = 1_000;
+const MAX_ISSUES_IN_ERROR_MESSAGE = 5;
+const REQUEST_HEADERS = { 'User-Agent': 'fantasy-scout/1.0', Accept: 'application/json' };
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/**
- * The only place where the FPL API is called: handles timeouts, retries with exponential backoff,
- * and response format validation.
- *
- * Errors:
- *  - UpstreamUnavailableException: FPL is unavailable (network, timeout, 429/5xx after all retries)
- *  - UpstreamBadResponseException: FPL responded, but not with JSON, wrong format, or 4xx
- */
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+const isRetryableStatus = (status: number): boolean => status === 429 || status >= 500;
+
+const backoffDelayMs = (attempt: number): number => BACKOFF_BASE_MS * 2 ** (attempt - 1);
+
+const formatIssues = (issues: readonly z.ZodIssue[]): string =>
+  issues
+    .slice(0, MAX_ISSUES_IN_ERROR_MESSAGE)
+    .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+    .join('; ');
+
+function parseJson(resourceName: string, text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (cause) {
+    throw new UpstreamBadResponseException(
+      UPSTREAM_SERVICE_NAME,
+      `${resourceName}: response is not valid JSON`,
+      cause,
+    );
+  }
+}
+
+function validateAgainstSchema<T>(resourceName: string, json: unknown, schema: z.ZodType<T>): T {
+  const result = schema.safeParse(json);
+  if (!result.success) {
+    throw new UpstreamBadResponseException(
+      UPSTREAM_SERVICE_NAME,
+      `${resourceName}: unexpected format (${formatIssues(result.error.issues)})`,
+    );
+  }
+  return result.data;
+}
+
 @Injectable()
 export class FplApiClient {
   private readonly logger = new Logger(FplApiClient.name);
   private readonly baseUrl: string;
   readonly requestDelayMs: number;
 
-  constructor(config: ConfigService) {
-    this.baseUrl = config.getOrThrow<string>('fpl.baseUrl');
-    this.requestDelayMs = config.getOrThrow<number>('fpl.requestDelayMs');
+  constructor(configService: ConfigService) {
+    this.baseUrl = configService.getOrThrow<string>('fpl.baseUrl');
+    this.requestDelayMs = configService.getOrThrow<number>('fpl.requestDelayMs');
   }
 
   getBootstrapStatic(): Promise<FplResponse<BootstrapStatic>> {
-    return this.fetchParsed('/bootstrap-static/', 'bootstrap-static', bootstrapStaticSchema);
+    return this.fetchAndParse('/bootstrap-static/', 'bootstrap-static', bootstrapStaticSchema);
   }
 
   getFixtures(): Promise<FplResponse<ApiFplFixture[]>> {
-    return this.fetchParsed('/fixtures/', 'fixtures', fixturesSchema);
+    return this.fetchAndParse('/fixtures/', 'fixtures', fixturesSchema);
   }
 
-  getElementSummary(id: number): Promise<FplResponse<ApiFplElementSummary>> {
-    return this.fetchParsed(
-      `/element-summary/${id}/`,
-      `element-summary/${id}`,
+  getElementSummary(playerId: number): Promise<FplResponse<ApiFplElementSummary>> {
+    return this.fetchAndParse(
+      `/element-summary/${playerId}/`,
+      `element-summary/${playerId}`,
       elementSummarySchema,
     );
   }
 
-  /** Request + format validation: common step for all public methods. */
-  private async fetchParsed<T>(
+  private async fetchAndParse<T>(
     path: string,
-    name: string,
+    resourceName: string,
     schema: z.ZodType<T>,
   ): Promise<FplResponse<T>> {
-    const { text, hash } = await this.getText(path);
-    return { data: this.parse(name, text, schema), hash };
+    const { text, hash } = await this.fetchTextWithRetries(path);
+    const data = validateAgainstSchema(resourceName, parseJson(resourceName, text), schema);
+    return { data, hash };
   }
 
-  /** JSON.parse + schema validation; 'name' is only used for error text. */
-  private parse<T>(name: string, text: string, schema: z.ZodType<T>): T {
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch (cause) {
-      throw new UpstreamBadResponseException(SERVICE, `${name}: response is not valid JSON`, cause);
-    }
-
-    const parsed = schema.safeParse(json);
-    if (!parsed.success) {
-      const details = parsed.error.issues
-        .slice(0, 5)
-        .map((i) => `${i.path.join('.')}: ${i.message}`)
-        .join('; ');
-      throw new UpstreamBadResponseException(SERVICE, `${name}: unexpected format (${details})`);
-    }
-    return parsed.data;
-  }
-
-  /** GET request with retries for 429, 5xx, timeouts, and network errors. */
-  private async getText(path: string): Promise<{ text: string; hash: string }> {
-    const url = `${this.baseUrl}${path}`;
+  private async fetchTextWithRetries(path: string): Promise<RawResponse> {
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        const res = await fetch(url, {
-          headers: { 'User-Agent': 'fantasy-scout/1.0', Accept: 'application/json' },
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-
-        if (res.ok) {
-          const text = await res.text();
-          return { text, hash: createHash('sha256').update(text).digest('hex') };
+        return await this.requestOnce(path);
+      } catch (error) {
+        if (error instanceof AppException) {
+          throw error;
         }
-
-        const retryable = res.status === 429 || res.status >= 500;
-        if (!retryable) {
-          // 4xx except 429: retrying won't help
-          throw new UpstreamBadResponseException(SERVICE, `GET ${path}: HTTP ${res.status}`);
-        }
-        lastError = new Error(`HTTP ${res.status}`);
-      } catch (e) {
-        if (e instanceof AppException) {
-          throw e;
-        }
-        lastError = e; // timeout or network error
+        lastError = error;
       }
 
       if (attempt < MAX_ATTEMPTS) {
-        const delay = BACKOFF_BASE_MS * 2 ** (attempt - 1);
-        this.logger.warn(
-          `GET ${path}: attempt ${attempt}/${MAX_ATTEMPTS} failed, retrying in ${delay} ms`,
-        );
-        await sleep(delay);
+        await this.waitBeforeRetry(path, attempt);
       }
     }
-    throw new UpstreamUnavailableException(SERVICE, lastError);
+
+    throw new UpstreamUnavailableException(UPSTREAM_SERVICE_NAME, lastError);
+  }
+
+  private async requestOnce(path: string): Promise<RawResponse> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      headers: REQUEST_HEADERS,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (response.ok) {
+      const text = await response.text();
+      return { text, hash: sha256(text) };
+    }
+
+    if (!isRetryableStatus(response.status)) {
+      throw new UpstreamBadResponseException(
+        UPSTREAM_SERVICE_NAME,
+        `GET ${path}: HTTP ${response.status}`,
+      );
+    }
+    throw new Error(`HTTP ${response.status}`);
+  }
+
+  private async waitBeforeRetry(path: string, failedAttempt: number): Promise<void> {
+    const delayMs = backoffDelayMs(failedAttempt);
+    this.logger.warn(
+      `GET ${path}: attempt ${failedAttempt}/${MAX_ATTEMPTS} failed, retrying in ${delayMs} ms`,
+    );
+    await sleep(delayMs);
   }
 }

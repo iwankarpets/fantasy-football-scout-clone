@@ -1,6 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-/** Индексы отдельной миграцией, чтобы их было легко менять. */
 export class AddIndexes1792886400007 implements MigrationInterface {
   name = 'AddIndexes1792886400007';
 
@@ -28,7 +27,6 @@ export class AddIndexes1792886400007 implements MigrationInterface {
       `CREATE INDEX idx_sync_runs_endpoint_started ON sync_runs (endpoint, started_at DESC)`,
     );
 
-    // publisher каждую секунду выбирает только неотправленные строки
     await q.query(`
       CREATE INDEX idx_outbox_unpublished ON outbox_events (created_at)
       WHERE published_at IS NULL

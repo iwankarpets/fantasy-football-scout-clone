@@ -4,54 +4,58 @@ import { GameweekFinishedV1 } from '@app/contracts';
 import { ApiGameweek } from '../../clients/fpl-api/schemas/bootstrap-static.schema';
 import { Gameweek } from '../../database/entities/gameweek.entity';
 import { OutboxService } from '../../events/outbox/outbox.service';
-import { GameweeksRepository } from './gameweeks.repository';
 import { mapGameweek } from './gameweeks.mapper';
+import { GameweeksRepository } from './gameweeks.repository';
+
+const MS_PER_SECOND = 1000;
+
+const isCompleted = (gameweek: Pick<Gameweek, 'finished' | 'data_checked'>): boolean =>
+  gameweek.finished && gameweek.data_checked;
+
+const gameweekFinishedDedupKey = (gameweekId: number): string => `gameweek.finished:${gameweekId}`;
+
+export function findNewlyCompletedGameweekIds(
+  rows: readonly Gameweek[],
+  previousCompletionStates: ReadonlyMap<number, boolean>,
+): number[] {
+  return rows
+    .filter((row) => previousCompletionStates.get(row.id) === false && isCompleted(row))
+    .map((row) => row.id);
+}
 
 @Injectable()
 export class GameweeksService {
   constructor(
-    private readonly repository: GameweeksRepository,
-    private readonly outbox: OutboxService,
+    private readonly gameweeksRepository: GameweeksRepository,
+    private readonly outboxService: OutboxService,
   ) {}
 
-  /**
-   * Upsert по id. Если тур перешёл в состояние finished && data_checked,
-   * пишет gameweek.finished в outbox в той же транзакции.
-   * manager обязателен, как и в PlayersService.
-   */
   async upsertFromApi(
-    items: ApiGameweek[],
+    apiGameweeks: ApiGameweek[],
     manager: EntityManager,
     correlationId?: string,
   ): Promise<number> {
-    const now = new Date();
-    const rows = items.map((item) => mapGameweek(item, now));
+    const syncedAt = new Date();
+    const rows = apiGameweeks.map((apiGameweek) => mapGameweek(apiGameweek, syncedAt));
 
-    // Старое состояние читаем ДО upsert
-    const wasCompleted = await this.repository.findCompletionStates(manager);
-    const count = await this.repository.upsertMany(rows, manager);
+    const previousCompletionStates = await this.gameweeksRepository.findCompletionStates(manager);
+    const upsertedCount = await this.gameweeksRepository.upsertMany(rows, manager);
 
-    for (const row of rows) {
-      const before = wasCompleted.get(row.id);
-      // undefined: тура ещё не было (первая загрузка), события нет. true: уже было завершено.
-      if (before === undefined || before) {
-        continue;
-      }
-      if (row.finished && row.data_checked) {
-        await this.outbox.add(GameweekFinishedV1, { gameweek_number: row.id }, manager, {
-          correlationId,
-          dedupKey: `gameweek.finished:${row.id}`,
-        });
-      }
+    for (const gameweekId of findNewlyCompletedGameweekIds(rows, previousCompletionStates)) {
+      await this.outboxService.add(GameweekFinishedV1, { gameweek_number: gameweekId }, manager, {
+        correlationId,
+        dedupKey: gameweekFinishedDedupKey(gameweekId),
+      });
     }
-    return count;
+
+    return upsertedCount;
   }
 
   currentOrNextNumber(manager?: EntityManager): Promise<number | null> {
-    return this.repository.findCurrentOrNextId(manager);
+    return this.gameweeksRepository.findCurrentOrNextId(manager);
   }
 
   nextDeadline(now = new Date()): Promise<Gameweek | null> {
-    return this.repository.findNextDeadline(Math.floor(now.getTime() / 1000));
+    return this.gameweeksRepository.findNextDeadline(Math.floor(now.getTime() / MS_PER_SECOND));
   }
 }
