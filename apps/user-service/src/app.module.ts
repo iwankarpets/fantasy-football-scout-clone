@@ -9,6 +9,7 @@ import { EventsModule } from './events/events.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { UsersModule } from './modules/users/users.module';
 import { WatchlistModule } from './modules/watchlist/watchlist.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { WatchlistModule } from './modules/watchlist/watchlist.module';
     SettingsModule,
     UsersModule,
     WatchlistModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

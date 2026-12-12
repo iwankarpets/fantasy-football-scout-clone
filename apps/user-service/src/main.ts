@@ -10,6 +10,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(logger);
   app.useGlobalFilters(new AllExceptionsFilter());
+  app.enableShutdownHooks();
 
   if (process.env.NODE_ENV !== 'production') {
     const document = SwaggerModule.createDocument(

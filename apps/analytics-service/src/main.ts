@@ -12,7 +12,11 @@ async function bootstrap() {
   app.useLogger(logger);
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+  app.useGlobalPipes(
+    new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+  );
+
+  app.enableShutdownHooks();
 
   if (process.env.NODE_ENV !== 'production') {
     const document = SwaggerModule.createDocument(

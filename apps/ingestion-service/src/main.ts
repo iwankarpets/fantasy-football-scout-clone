@@ -1,7 +1,8 @@
-import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { AllExceptionsFilter, createLogger } from '@app/common'; // TODO: adjust the path for your libs alias
+import { AllExceptionsFilter, createLogger } from '@app/common';
 import { AppModule } from './app.module';
 
 const logger = createLogger('ingestion-service');
@@ -10,8 +11,14 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(logger);
   app.useGlobalFilters(new AllExceptionsFilter());
-
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+  app.enableShutdownHooks();
 
   if (process.env.NODE_ENV !== 'production') {
     const document = SwaggerModule.createDocument(
@@ -31,7 +38,7 @@ async function bootstrap() {
   logger.log(`Service started on port ${port}`, 'Bootstrap');
 }
 
-bootstrap().catch((err) => {
-  logger.fatal(err, 'Bootstrap');
+bootstrap().catch((error) => {
+  logger.fatal(error, 'Bootstrap');
   process.exit(1);
 });

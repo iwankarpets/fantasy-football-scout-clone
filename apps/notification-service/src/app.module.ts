@@ -8,6 +8,7 @@ import { createMessagingOptions } from './config/messaging.config';
 import { createTypeOrmOptions } from './config/typeorm.config';
 import { EventsModule } from './events/events.module';
 import { RedisModule } from './redis/redis.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     EventsModule,
     BotModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

@@ -9,6 +9,7 @@ import { CompareModule } from './modules/compare/compare.module';
 import { PlayersModule } from './modules/players/players.module';
 import { ReportsModule } from './modules/report/reports.module';
 import { SyncModule } from './modules/sync/sync.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { SyncModule } from './modules/sync/sync.module';
     SyncModule,
     CompareModule,
     ReportsModule,
+    HealthModule,
   ],
 })
 export class AppModule {}

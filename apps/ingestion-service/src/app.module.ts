@@ -19,6 +19,7 @@ import { PlayersModule } from './modules/players/players.module';
 import { SyncRunsModule } from './modules/sync-runs/sync-runs.module';
 import { TeamsModule } from './modules/teams/teams.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { SchedulerModule } from './scheduler/scheduler.module';
     SyncRunsModule,
     SchedulerModule,
     InternalApiModule,
+    HealthModule,
   ],
 })
 export class AppModule {}
