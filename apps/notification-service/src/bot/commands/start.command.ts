@@ -32,8 +32,8 @@ export class StartCommand implements BotCommand {
           `${greeting} I am Fantasy Scout, helping you analyze Fantasy Premier League gameweeks.\n\n` +
             'List of commands: /help',
         );
-      } catch (e) {
-        this.logger.error(`/start failed for telegram_id=${from.id}: ${(e as Error).message}`);
+      } catch (error) {
+        this.logger.error(`/start failed for telegram_id=${from.id}: ${(error as Error).message}`);
         await ctx.reply('The service is temporarily unavailable, please try again later.');
       }
     });

@@ -21,7 +21,6 @@ export class UserSyncService {
         await this.recipients.upsert(
           {
             user_id: data.user_id,
-            // допущение: для личных чатов chat_id равен telegram_id
             telegram_chat_id: data.telegram_id,
             timezone: data.timezone,
             language: data.language,

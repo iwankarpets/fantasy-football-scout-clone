@@ -4,7 +4,6 @@ export class CreateNotificationTables1794441600001 implements MigrationInterface
   name = 'CreateNotificationTables1794441600001';
 
   public async up(q: QueryRunner): Promise<void> {
-    // Копия пользователей и их настроек (наполняется событиями user.*)
     await q.query(`
       CREATE TABLE recipients (
         user_id                  uuid PRIMARY KEY,
@@ -26,7 +25,6 @@ export class CreateNotificationTables1794441600001 implements MigrationInterface
     `);
     await q.query(`CREATE INDEX idx_recipients_chat ON recipients (telegram_chat_id)`);
 
-    // Копия списков наблюдения. Главный запрос: "кто следит за игроком X"
     await q.query(`
       CREATE TABLE watch_refs (
         user_id    uuid        NOT NULL,

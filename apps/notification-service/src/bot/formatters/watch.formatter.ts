@@ -1,17 +1,25 @@
 import { PlayerSearchItem } from '../../clients/analytics-api/analytics-api.types';
 
-/** a: играет, d: сомнителен, i/s/u: не сыграет. */
-function statusSuffix(status: string): string {
-  if (status === 'd') {
-    return ' ⚠';
+const PRICE_TENTHS_PER_MILLION = 10;
+
+const STATUS_DOUBTFUL = 'd';
+const STATUSES_NOT_PLAYING = ['i', 's', 'u'];
+
+const DOUBTFUL_SUFFIX = ' ⚠';
+const NOT_PLAYING_SUFFIX = ' ✖';
+
+function formatStatusSuffix(status: string): string {
+  if (status === STATUS_DOUBTFUL) {
+    return DOUBTFUL_SUFFIX;
   }
-  if (status === 'i' || status === 's' || status === 'u') {
-    return ' ✖';
+  if (STATUSES_NOT_PLAYING.includes(status)) {
+    return NOT_PLAYING_SUFFIX;
   }
   return '';
 }
 
-/** «Salah · LIV MID 12.8 ⚠»: подходит и для текста, и для кнопки. */
-export function playerLabel(p: PlayerSearchItem): string {
-  return `${p.web_name} · ${p.team_short_name} ${p.position} ${(p.now_cost / 10).toFixed(1)}${statusSuffix(p.status)}`;
+export function formatPlayerLabel(player: PlayerSearchItem): string {
+  const priceInMillions = (player.now_cost / PRICE_TENTHS_PER_MILLION).toFixed(1);
+  const statusSuffix = formatStatusSuffix(player.status);
+  return `${player.web_name} · ${player.team_short_name} ${player.position} ${priceInMillions}${statusSuffix}`;
 }

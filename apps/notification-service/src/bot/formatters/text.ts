@@ -1,7 +1,21 @@
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const HTML_ESCAPE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/&/g, '&amp;'],
+  [/</g, '&lt;'],
+  [/>/g, '&gt;'],
+];
+
+const TRUNCATION_MARK = '.';
+
+export function escapeHtml(text: string): string {
+  return HTML_ESCAPE_RULES.reduce(
+    (escapedText, [pattern, replacement]) => escapedText.replace(pattern, replacement),
+    text,
+  );
 }
 
-export function cut(s: string, max: number): string {
-  return s.length <= max ? s : s.slice(0, max - 1) + '.';
+export function truncateText(text: string, maxLength: number): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  return text.slice(0, maxLength - TRUNCATION_MARK.length) + TRUNCATION_MARK;
 }

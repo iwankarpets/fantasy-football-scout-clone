@@ -5,70 +5,84 @@ import { WatchlistChange, WatchlistItem } from '../analytics-api/analytics-api.t
 
 export type UpdateSettingsInput = Partial<SettingsView>;
 
-const TIMEOUT_MS = 3000;
+const REQUEST_TIMEOUT_MS = 3000;
+const INTERNAL_KEY_HEADER = 'x-internal-key';
+
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+interface TelegramUserIdentity {
+  id: number;
+  username?: string;
+  language_code?: string;
+}
 
 @Injectable()
 export class UserApiClient {
   private readonly baseUrl: string;
-  private readonly apiKey: string;
+  private readonly internalApiKey: string;
 
-  constructor(config: ConfigService) {
-    this.baseUrl = config.getOrThrow<string>('userService.baseUrl');
-    this.apiKey = config.getOrThrow<string>('internalApiKey');
+  constructor(configService: ConfigService) {
+    this.baseUrl = configService.getOrThrow<string>('userService.baseUrl');
+    this.internalApiKey = configService.getOrThrow<string>('internalApiKey');
   }
 
-  /** Находит или создаёт пользователя по telegram_id. Бросает ошибку, если сервис недоступен или вернул не 2xx. */
-  async start(input: StartUserInput): Promise<StartUserResult> {
-    return this.request<StartUserResult>('POST', '/internal/users/start', input);
+  start(startUserInput: StartUserInput): Promise<StartUserResult> {
+    return this.sendRequest<StartUserResult>('POST', '/internal/users/start', startUserInput);
   }
 
-  async getSettings(userId: string): Promise<SettingsView> {
-    return this.request<SettingsView>('GET', `/internal/users/${userId}/settings`);
+  /** Resolves the internal user id for a Telegram user, creating the user if needed. */
+  async resolveUserId(telegramUser: TelegramUserIdentity): Promise<string> {
+    const { user } = await this.start({
+      telegram_id: telegramUser.id,
+      username: telegramUser.username ?? null,
+      language: telegramUser.language_code ?? null,
+    });
+    return user.id;
   }
 
-  /** Частичное обновление: передаются только изменяемые поля. Возвращает настройки целиком. */
-  async updateSettings(userId: string, patch: UpdateSettingsInput): Promise<SettingsView> {
-    return this.request<SettingsView>('PATCH', `/internal/users/${userId}/settings`, patch);
+  getSettings(userId: string): Promise<SettingsView> {
+    return this.sendRequest<SettingsView>('GET', `/internal/users/${userId}/settings`);
+  }
+
+  updateSettings(userId: string, settingsPatch: UpdateSettingsInput): Promise<SettingsView> {
+    return this.sendRequest<SettingsView>(
+      'PATCH',
+      `/internal/users/${userId}/settings`,
+      settingsPatch,
+    );
   }
 
   getWatchlist(userId: string): Promise<WatchlistItem[]> {
-    return this.request('GET', `/internal/users/${userId}/watchlist`);
-  }
-  addToWatchlist(userId: string, playerId: number): Promise<WatchlistChange> {
-    return this.request('PUT', `/internal/users/${userId}/watchlist/${playerId}`);
-  }
-  removeFromWatchlist(userId: string, playerId: number): Promise<WatchlistChange> {
-    return this.request('DELETE', `/internal/users/${userId}/watchlist/${playerId}`);
+    return this.sendRequest('GET', `/internal/users/${userId}/watchlist`);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+  addToWatchlist(userId: string, playerId: number): Promise<WatchlistChange> {
+    return this.sendRequest('PUT', `/internal/users/${userId}/watchlist/${playerId}`);
+  }
+
+  removeFromWatchlist(userId: string, playerId: number): Promise<WatchlistChange> {
+    return this.sendRequest('DELETE', `/internal/users/${userId}/watchlist/${playerId}`);
+  }
+
+  private async sendRequest<T>(
+    method: HttpMethod,
+    path: string,
+    requestBody?: unknown,
+  ): Promise<T> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers: {
         'content-type': 'application/json',
-        'x-internal-key': this.apiKey,
+        [INTERNAL_KEY_HEADER]: this.internalApiKey,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (!res.ok) {
-      throw new Error(`user-service responded ${res.status} on ${method} ${path}`);
+    if (!response.ok) {
+      throw new Error(`user-service responded ${response.status} on ${method} ${path}`);
     }
-    return (await res.json()) as T;
-  }
-
-  async resolveUserId(from: {
-    id: number;
-    username?: string;
-    language_code?: string;
-  }): Promise<string> {
-    const { user } = await this.start({
-      telegram_id: from.id,
-      username: from.username ?? null,
-      language: from.language_code ?? null,
-    });
-    return user.id;
+    return (await response.json()) as T;
   }
 }
 

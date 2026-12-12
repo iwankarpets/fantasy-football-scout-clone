@@ -1,10 +1,27 @@
-import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Bot, GrammyError, HttpError } from 'grammy';
+import { Bot, BotError, GrammyError, HttpError } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { runWithCorrelationId, toUserMessage } from '@app/common';
 import { BOT_COMMANDS, BotCommand } from './commands';
 import { RateLimitService } from './rate-limit/rate-limit.service';
+
+const HELP_COMMAND_NAME = 'help';
+const HELP_COMMAND_DESCRIPTION = 'List of commands';
+const TELEGRAM_FORBIDDEN_ERROR_CODE = 403;
+
+interface MenuCommand {
+  command: string;
+  description: string;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function getErrorStack(error: unknown): string | undefined {
+  return error instanceof Error ? error.stack : undefined;
+}
 
 @Injectable()
 export class BotService implements OnModuleInit, OnModuleDestroy {
@@ -12,95 +29,115 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
   readonly bot: Bot;
 
   constructor(
-    config: ConfigService,
-    @Inject(BOT_COMMANDS) private readonly commands: BotCommand[],
-    private readonly rateLimit: RateLimitService,
+    configService: ConfigService,
+    @Inject(BOT_COMMANDS) private readonly botCommands: BotCommand[],
+    private readonly rateLimitService: RateLimitService,
   ) {
-    this.bot = new Bot(config.getOrThrow<string>('bot.token'));
+    this.bot = new Bot(configService.getOrThrow<string>('bot.token'));
   }
 
-  onModuleInit() {
-    // Автоповтор при лимитах Telegram (429) и сетевых сбоях
+  onModuleInit(): void {
+    this.configureApiRetries();
+    this.registerMiddlewares();
+    this.registerCommands();
+    this.registerErrorHandler();
+    this.startPolling();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.bot.stop();
+  }
+
+  private configureApiRetries(): void {
     this.bot.api.config.use(autoRetry());
+  }
 
-    // Каждое сообщение обрабатывается со своим correlation ID. Должно идти до команд.
+  private registerMiddlewares(): void {
     this.bot.use((ctx, next) => runWithCorrelationId(() => next()));
-    this.bot.use(this.rateLimit.middleware());
+    this.bot.use(this.rateLimitService.middleware());
+  }
 
-    // Все команды из списка COMMANDS
-    for (const command of this.commands) {
-      command.register(this.bot);
+  private registerCommands(): void {
+    for (const botCommand of this.botCommands) {
+      botCommand.register(this.bot);
     }
-    this.bot.command('help', (ctx) => ctx.reply(this.helpText()));
+    this.bot.command(HELP_COMMAND_NAME, (ctx) => ctx.reply(this.buildHelpText()));
+  }
 
-    this.bot.catch(async (err) => {
-      const e = err.error;
-      const updateId = err.ctx.update.update_id;
+  private registerErrorHandler(): void {
+    this.bot.catch((botError) => this.handleBotError(botError));
+  }
 
-      // 403: пользователь заблокировал бота, отвечать некому
-      // (позже здесь же помечаем пользователя неактивным)
-      if (e instanceof GrammyError && e.error_code === 403) {
-        this.logger.warn(`Пользователь заблокировал бота (update ${updateId})`);
-        return;
-      }
+  private async handleBotError(botError: BotError): Promise<void> {
+    const { error, ctx } = botError;
+    const updateId = ctx.update.update_id;
 
-      if (e instanceof GrammyError) {
-        this.logger.error(`Ошибка Telegram API (update ${updateId}): ${e.description}`, e.stack);
-      } else if (e instanceof HttpError) {
-        this.logger.error(`Нет связи с Telegram (update ${updateId}): ${e.message}`, e.stack);
-      } else if (e instanceof Error) {
-        this.logger.error(`Ошибка в обработчике (update ${updateId}): ${e.message}`, e.stack);
-      } else {
-        this.logger.error(`Неизвестная ошибка (update ${updateId}): ${String(e)}`);
-      }
+    if (error instanceof GrammyError && error.error_code === TELEGRAM_FORBIDDEN_ERROR_CODE) {
+      this.logger.warn(`User blocked the bot (update ${updateId})`);
+      return;
+    }
 
-      // Пользователь всегда получает понятный ответ, а не тишину
-      try {
-        await err.ctx.reply(toUserMessage(e));
-      } catch {
-        this.logger.warn(`Не удалось отправить сообщение об ошибке (update ${updateId})`);
-      }
-    });
+    if (error instanceof GrammyError) {
+      this.logger.error(
+        `Telegram API error (update ${updateId}): ${error.description}`,
+        error.stack,
+      );
+    } else if (error instanceof HttpError) {
+      this.logger.error(
+        `No connection to Telegram (update ${updateId}): ${error.message}`,
+        error.stack,
+      );
+    } else if (error instanceof Error) {
+      this.logger.error(`Handler error (update ${updateId}): ${error.message}`, error.stack);
+    } else {
+      this.logger.error(`Unknown error (update ${updateId}): ${String(error)}`);
+    }
 
-    // start() работает бесконечно, поэтому без await
+    try {
+      await ctx.reply(toUserMessage(error));
+    } catch {
+      this.logger.warn(`Could not send the error message to the user (update ${updateId})`);
+    }
+  }
+
+  private startPolling(): void {
     this.bot
       .start({
-        onStart: (me) => {
-          this.logger.log(`Бот запущен: @${me.username}`);
+        onStart: (botInfo) => {
+          this.logger.log(`Bot started: @${botInfo.username}`);
           void this.publishMenu();
         },
       })
-      .catch((e) => {
+      .catch((error: unknown) => {
         this.logger.error(
-          `Не удалось запустить бота: ${e instanceof Error ? e.message : String(e)}`,
-          e instanceof Error ? e.stack : undefined,
+          `Could not start the bot: ${getErrorMessage(error)}`,
+          getErrorStack(error),
         );
       });
   }
 
-  async onModuleDestroy() {
-    await this.bot.stop();
-  }
-
-  /** Список команд в меню Telegram (кнопка «Меню» рядом с полем ввода) */
-  private async publishMenu() {
-    const menu = this.commands
-      .filter((c) => c.inMenu)
-      .map((c) => ({ command: c.name, description: c.description }));
-    menu.push({ command: 'help', description: 'Список команд' });
+  private async publishMenu(): Promise<void> {
+    const menuCommands: MenuCommand[] = this.botCommands
+      .filter((botCommand) => botCommand.inMenu)
+      .map((botCommand) => ({ command: botCommand.name, description: botCommand.description }));
+    menuCommands.push({ command: HELP_COMMAND_NAME, description: HELP_COMMAND_DESCRIPTION });
 
     try {
-      await this.bot.api.setMyCommands(menu);
-      this.logger.log(`Меню команд обновлено (${menu.length})`);
-    } catch (e) {
-      this.logger.warn(
-        `Не удалось обновить меню команд: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      await this.bot.api.setMyCommands(menuCommands);
+      this.logger.log(`Command menu updated (${menuCommands.length})`);
+    } catch (error) {
+      this.logger.warn(`Could not update the command menu: ${getErrorMessage(error)}`);
     }
   }
 
-  private helpText(): string {
-    const lines = this.commands.filter((c) => c.inMenu).map((c) => `/${c.name} — ${c.description}`);
-    return ['Команды:', ...lines, '/help — Список команд'].join('\n');
+  private buildHelpText(): string {
+    const commandLines = this.botCommands
+      .filter((botCommand) => botCommand.inMenu)
+      .map((botCommand) => `/${botCommand.name} — ${botCommand.description}`);
+    return [
+      'Commands:',
+      ...commandLines,
+      `/${HELP_COMMAND_NAME} — ${HELP_COMMAND_DESCRIPTION}`,
+    ].join('\n');
   }
 }

@@ -10,114 +10,151 @@ import { formatCompare } from '../formatters/compare.formatter';
 import { playerLabel } from '../formatters/watch.formatter';
 import { COMPARE_USAGE, MAX_PLAYERS, MIN_PLAYERS, parseCompareNames } from '../args/compare.args';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
+import { COMPARE_CALLBACK_PATTERN, COMPARE_CALLBACK_PREFIX } from './commands.constatnts';
 
-const SEARCH_LIMIT = 5;
+const PLAYER_SEARCH_LIMIT = 5;
+
+interface AmbiguousName {
+  name: string;
+  candidates: PlayerSearchItem[];
+}
+
+function buildCompareCallbackData(playerIds: number[]): string {
+  return `${COMPARE_CALLBACK_PREFIX}${playerIds.join('-')}`;
+}
+
+function parseCompareCallbackData(encodedPlayerIds: string): number[] {
+  return encodedPlayerIds.split('-').map(Number);
+}
 
 @Injectable()
 export class CompareCommand implements BotCommand {
   readonly name = 'compare';
-  readonly description = 'Сравнить игроков: /compare салах сака';
+  readonly description = 'Compare players: /compare salah saka';
   readonly inMenu = true;
 
   private readonly logger = new Logger(CompareCommand.name);
 
-  constructor(private readonly analytics: AnalyticsApiClient) {}
+  constructor(private readonly analyticsApiClient: AnalyticsApiClient) {}
 
-  register(bot: Bot) {
+  register(bot: Bot): void {
     bot.command(this.name, async (ctx) => {
       try {
-        await this.onCommand(ctx, ctx.match.trim());
-      } catch (e) {
-        await this.fail(ctx, '/compare', e);
+        await this.handleCommand(ctx, ctx.match.trim());
+      } catch (error) {
+        await this.replyWithFailure(ctx, '/compare', error);
       }
     });
 
-    // Выбор среди нескольких совпадений: id уже найденных игроков зашиты в callback data,
-    // поэтому состояние диалога хранить не нужно. Формат: cmp:<id>-<id>[-<id>[-<id>]]
-    bot.callbackQuery(/^cmp:(\d+(?:-\d+){1,3})$/, async (ctx) => {
+    // The user picked one of several matching players from the inline keyboard.
+    bot.callbackQuery(COMPARE_CALLBACK_PATTERN, async (ctx) => {
       await ctx.answerCallbackQuery().catch(() => undefined);
       try {
-        await this.sendComparison(ctx, ctx.match[1].split('-').map(Number));
+        await this.sendComparison(ctx, parseCompareCallbackData(ctx.match[1]));
         await ctx.deleteMessage().catch(() => undefined);
-      } catch (e) {
-        await this.fail(ctx, 'compare callback', e);
+      } catch (error) {
+        await this.replyWithFailure(ctx, 'compare callback', error);
       }
     });
   }
 
-  private async onCommand(ctx: Context, raw: string): Promise<void> {
-    const parsed = parseCompareNames(raw);
-    if (!parsed.ok) {
-      await ctx.reply(`${parsed.problem}\n\n${COMPARE_USAGE}`);
+  private async handleCommand(ctx: Context, rawArguments: string): Promise<void> {
+    const parsedArguments = parseCompareNames(rawArguments);
+    if (!parsedArguments.ok) {
+      await ctx.reply(`${parsedArguments.problem}\n\n${COMPARE_USAGE}`);
       return;
     }
 
-    const results = await Promise.all(
-      parsed.names.map(async (name) => ({
+    const searchResults = await Promise.all(
+      parsedArguments.names.map(async (name) => ({
         name,
-        found: await this.analytics.search(name, SEARCH_LIMIT),
+        candidates: await this.analyticsApiClient.search(name, PLAYER_SEARCH_LIMIT),
       })),
     );
 
-    const resolved: number[] = [];
-    const notFound: string[] = [];
-    const ambiguous: Array<{ name: string; found: PlayerSearchItem[] }> = [];
+    const resolvedPlayerIds: number[] = [];
+    const unmatchedNames: string[] = [];
+    const ambiguousNames: AmbiguousName[] = [];
 
-    for (const { name, found } of results) {
-      if (found.length === 0) {
-        notFound.push(name);
-      } else if (found.length === 1) {
-        resolved.push(found[0].id);
+    for (const { name, candidates } of searchResults) {
+      if (candidates.length === 0) {
+        unmatchedNames.push(name);
+      } else if (candidates.length === 1) {
+        resolvedPlayerIds.push(candidates[0].id);
       } else {
-        const exact = found.filter((p) => p.web_name.toLowerCase() === name.toLowerCase());
-        if (exact.length === 1) {
-          resolved.push(exact[0].id);
+        const exactMatches = candidates.filter(
+          (candidate) => candidate.web_name.toLowerCase() === name.toLowerCase(),
+        );
+        if (exactMatches.length === 1) {
+          resolvedPlayerIds.push(exactMatches[0].id);
         } else {
-          ambiguous.push({ name, found });
+          ambiguousNames.push({ name, candidates });
         }
       }
     }
 
-    if (notFound.length > 0) {
-      await ctx.reply(`Не нашёл: ${notFound.join(', ')}. Попробуй написать фамилию иначе.`);
-      return;
-    }
-    if (ambiguous.length >= 2) {
+    if (unmatchedNames.length > 0) {
       await ctx.reply(
-        `Несколько имён подходят разным игрокам: ${ambiguous.map((a) => a.name).join(', ')}. ` +
-          'Уточни их, например добавь имя: Bruno Fernandes.',
+        `Could not find: ${unmatchedNames.join(', ')}. Try spelling the surname differently.`,
       );
       return;
     }
 
-    if (ambiguous.length === 1) {
-      const [{ name, found }] = ambiguous;
-      const kb = new InlineKeyboard();
-      for (const p of found) {
-        const ids = [...new Set([...resolved, p.id])];
-        if (ids.length >= MIN_PLAYERS && ids.length <= MAX_PLAYERS) {
-          kb.text(playerLabel(p), `cmp:${ids.join('-')}`).row();
-        }
+    if (ambiguousNames.length >= 2) {
+      const ambiguousNamesText = ambiguousNames.map((entry) => entry.name).join(', ');
+      await ctx.reply(
+        `Several names match more than one player: ${ambiguousNamesText}. ` +
+          'Please be more specific, for example add a first name: Bruno Fernandes.',
+      );
+      return;
+    }
+
+    if (ambiguousNames.length === 1) {
+      await this.askToChooseCandidate(ctx, ambiguousNames[0], resolvedPlayerIds);
+      return;
+    }
+
+    const comparedPlayerIds = [...new Set(resolvedPlayerIds)];
+    if (comparedPlayerIds.length < MIN_PLAYERS) {
+      await ctx.reply(
+        `At least ${MIN_PLAYERS} different players are required.\n\n${COMPARE_USAGE}`,
+      );
+      return;
+    }
+    await this.sendComparison(ctx, comparedPlayerIds);
+  }
+
+  private async askToChooseCandidate(
+    ctx: Context,
+    ambiguousName: AmbiguousName,
+    resolvedPlayerIds: number[],
+  ): Promise<void> {
+    const { name, candidates } = ambiguousName;
+    const keyboard = new InlineKeyboard();
+
+    for (const candidate of candidates) {
+      const comparedPlayerIds = [...new Set([...resolvedPlayerIds, candidate.id])];
+      const isValidPlayerCount =
+        comparedPlayerIds.length >= MIN_PLAYERS && comparedPlayerIds.length <= MAX_PLAYERS;
+      if (isValidPlayerCount) {
+        keyboard.text(playerLabel(candidate), buildCompareCallbackData(comparedPlayerIds)).row();
       }
-      await ctx.reply(`Кого именно имеешь в виду под «${name}»?`, { reply_markup: kb });
-      return;
     }
 
-    const ids = [...new Set(resolved)];
-    if (ids.length < MIN_PLAYERS) {
-      await ctx.reply(`Нужно минимум ${MIN_PLAYERS} разных игрока.\n\n${COMPARE_USAGE}`);
-      return;
-    }
-    await this.sendComparison(ctx, ids);
+    await ctx.reply(`Which player do you mean by "${name}"?`, { reply_markup: keyboard });
   }
 
-  private async sendComparison(ctx: Context, ids: number[]): Promise<void> {
-    const res = await this.analytics.compare(ids);
-    await ctx.reply(formatCompare(res), { parse_mode: 'HTML' });
+  private async sendComparison(ctx: Context, playerIds: number[]): Promise<void> {
+    const comparison = await this.analyticsApiClient.compare(playerIds);
+    await ctx.reply(formatCompare(comparison), { parse_mode: 'HTML' });
   }
 
-  private async fail(ctx: Context, what: string, e: unknown): Promise<void> {
-    this.logger.error(`${what} failed: ${(e as Error).message}`);
-    await ctx.reply(e instanceof AnalyticsUnavailableError ? UNAVAILABLE_TEXT : FAILED_TEXT);
+  private async replyWithFailure(
+    ctx: Context,
+    failedAction: string,
+    error: unknown,
+  ): Promise<void> {
+    this.logger.error(`${failedAction} failed: ${(error as Error).message}`);
+    await ctx.reply(error instanceof AnalyticsUnavailableError ? UNAVAILABLE_TEXT : FAILED_TEXT);
   }
 }

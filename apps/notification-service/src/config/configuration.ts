@@ -1,4 +1,3 @@
-/** Все переменные окружения сервиса читаются только здесь. */
 export default () => ({
   port: parseInt(process.env.NOTIFICATION_PORT ?? '3003', 10),
   internalApiKey: process.env.INTERNAL_API_KEY ?? '',

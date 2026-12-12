@@ -5,12 +5,17 @@ import { formatNotification, toNotificationEvent } from './message-formatter';
 import { TelegramSender } from './telegram-sender';
 import { ReportMessageBuilder } from './report-message.builder';
 
-const INTERVAL_MS = 2000;
+const POLL_INTERVAL_MS = 2000;
 const BATCH_SIZE = 20;
-const MAX_ATTEMPTS = 5;
-const PAUSE_BETWEEN_SENDS_MS = 50; // Telegram rate limits message sending
+const MAX_SEND_ATTEMPTS = 5;
+const PAUSE_BETWEEN_SENDS_MS = 50;
+const TELEGRAM_FORBIDDEN_ERROR_CODE = 403;
 
-interface Row {
+const REPORT_NOTIFICATION_TYPE = 'report';
+const BOT_BLOCKED_ERROR_TEXT = 'bot blocked';
+const FALLBACK_NOTIFICATION_TEXT = 'New notification';
+
+interface QueuedNotificationRow {
   id: string;
   type: string;
   payload: Record<string, unknown>;
@@ -25,52 +30,55 @@ interface OutgoingMessage {
   parseMode?: 'HTML';
 }
 
+const sleep = (durationMs: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, durationMs));
+
 @Injectable()
 export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(DeliveryService.name);
-  private timer?: NodeJS.Timeout;
-  private stopped = false;
+  private pollTimer?: NodeJS.Timeout;
+  private isStopped = false;
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly sender: TelegramSender,
-    private readonly reportMessage: ReportMessageBuilder,
+    private readonly telegramSender: TelegramSender,
+    private readonly reportMessageBuilder: ReportMessageBuilder,
   ) {}
 
   onApplicationBootstrap(): void {
-    this.schedule(INTERVAL_MS);
+    this.scheduleNextCycle(POLL_INTERVAL_MS);
   }
 
   onModuleDestroy(): void {
-    this.stopped = true;
-    if (this.timer) {
-      clearTimeout(this.timer);
+    this.isStopped = true;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
     }
   }
 
-  private schedule(delay: number): void {
-    if (this.stopped) {
+  private scheduleNextCycle(delayMs: number): void {
+    if (this.isStopped) {
       return;
     }
-    this.timer = setTimeout(() => void this.run(), delay);
+    this.pollTimer = setTimeout(() => void this.runCycle(), delayMs);
   }
 
-  private async run(): Promise<void> {
-    let next = INTERVAL_MS;
+  private async runCycle(): Promise<void> {
+    let nextDelayMs = POLL_INTERVAL_MS;
     try {
-      const processed = await this.tick();
-      if (processed === BATCH_SIZE) {
-        next = 0; // queue is not empty, fetch next batch immediately
+      const processedCount = await this.deliverQueuedBatch();
+      if (processedCount === BATCH_SIZE) {
+        nextDelayMs = 0; // queue is not empty, fetch the next batch immediately
       }
-    } catch (e) {
-      this.logger.error(`Delivery tick failed: ${(e as Error).message}`);
+    } catch (error) {
+      this.logger.error(`Delivery cycle failed: ${(error as Error).message}`);
     }
-    this.schedule(next);
+    this.scheduleNextCycle(nextDelayMs);
   }
 
-  private async tick(): Promise<number> {
-    return this.dataSource.transaction(async (manager) => {
-      const rows: Row[] = await manager.query(
+  private async deliverQueuedBatch(): Promise<number> {
+    return this.dataSource.transaction(async (entityManager) => {
+      const queuedRows: QueuedNotificationRow[] = await entityManager.query(
         `SELECT n.id, n.type, n.payload, n.attempts, n.user_id, r.telegram_chat_id, r.timezone
            FROM notifications n
            JOIN recipients r ON r.user_id = n.user_id
@@ -81,68 +89,71 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
         [BATCH_SIZE],
       );
 
-      for (const row of rows) {
+      for (const queuedRow of queuedRows) {
         try {
-          const { text, parseMode } = await this.buildMessage(row);
-          await this.sender.send(
-            Number(row.telegram_chat_id),
+          const { text, parseMode } = await this.buildMessage(queuedRow);
+          await this.telegramSender.send(
+            Number(queuedRow.telegram_chat_id),
             text,
             parseMode ? { parseMode } : undefined,
           );
-          await manager.query(
+          await entityManager.query(
             `UPDATE notifications SET status = 'sent', sent_at = now(), attempts = attempts + 1 WHERE id = $1`,
-            [row.id],
+            [queuedRow.id],
           );
-        } catch (e) {
-          await this.handleError(row, e as Error, manager);
+        } catch (error) {
+          await this.handleDeliveryError(queuedRow, error as Error, entityManager);
         }
-        await new Promise((r) => setTimeout(r, PAUSE_BETWEEN_SENDS_MS));
+        await sleep(PAUSE_BETWEEN_SENDS_MS);
       }
-      return rows.length;
+      return queuedRows.length;
     });
   }
 
-  /** Разбор тура берётся у Analytics в момент отправки; остальные типы форматируются по payload. */
-  private async buildMessage(row: Row): Promise<OutgoingMessage> {
-    if (row.type === 'report') {
-      return this.reportMessage.build();
+  private async buildMessage(queuedRow: QueuedNotificationRow): Promise<OutgoingMessage> {
+    if (queuedRow.type === REPORT_NOTIFICATION_TYPE) {
+      return this.reportMessageBuilder.build();
     }
 
-    const event = toNotificationEvent(row.type, row.payload);
-    if (!event) {
-      this.logger.warn(`Unknown notification type "${row.type}" (id ${row.id})`);
+    const notificationEvent = toNotificationEvent(queuedRow.type, queuedRow.payload);
+    if (!notificationEvent) {
+      this.logger.warn(`Unknown notification type "${queuedRow.type}" (id ${queuedRow.id})`);
+      return { text: FALLBACK_NOTIFICATION_TEXT };
     }
-    return { text: event ? formatNotification(event, row.timezone) : 'New notification' };
+    return { text: formatNotification(notificationEvent, queuedRow.timezone) };
   }
 
-  private async handleError(row: Row, e: Error, manager: EntityManager): Promise<void> {
-    // 403: User blocked the bot. Stop sending messages to this user.
-    if (e instanceof GrammyError && e.error_code === 403) {
-      this.logger.warn(`User ${row.user_id} blocked the bot, deactivating`);
-      await manager.query(
+  private async handleDeliveryError(
+    queuedRow: QueuedNotificationRow,
+    error: Error,
+    entityManager: EntityManager,
+  ): Promise<void> {
+    if (error instanceof GrammyError && error.error_code === TELEGRAM_FORBIDDEN_ERROR_CODE) {
+      this.logger.warn(`User ${queuedRow.user_id} blocked the bot, deactivating`);
+      await entityManager.query(
         `UPDATE recipients SET is_active = false, updated_at = now() WHERE user_id = $1`,
-        [row.user_id],
+        [queuedRow.user_id],
       );
-      await manager.query(
+      await entityManager.query(
         `UPDATE notifications SET status = 'failed', error = $2, attempts = attempts + 1 WHERE id = $1`,
-        [row.id, 'bot blocked'],
+        [queuedRow.id, BOT_BLOCKED_ERROR_TEXT],
       );
       return;
     }
 
-    const attempts = row.attempts + 1;
-    this.logger.warn(`Send ${row.id} failed (attempt ${attempts}): ${e.message}`);
-    if (attempts >= MAX_ATTEMPTS) {
-      await manager.query(
+    const attemptsMade = queuedRow.attempts + 1;
+    this.logger.warn(`Send ${queuedRow.id} failed (attempt ${attemptsMade}): ${error.message}`);
+
+    if (attemptsMade >= MAX_SEND_ATTEMPTS) {
+      await entityManager.query(
         `UPDATE notifications SET status = 'failed', attempts = $2, error = $3 WHERE id = $1`,
-        [row.id, attempts, e.message],
+        [queuedRow.id, attemptsMade, error.message],
       );
     } else {
-      // Retry later, delay increases: 1, 2, 3... minutes
-      await manager.query(
+      await entityManager.query(
         `UPDATE notifications SET attempts = $2, error = $3,
                 scheduled_at = now() + make_interval(mins => $2) WHERE id = $1`,
-        [row.id, attempts, e.message],
+        [queuedRow.id, attemptsMade, error.message],
       );
     }
   }

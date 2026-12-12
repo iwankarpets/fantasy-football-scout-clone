@@ -2,13 +2,8 @@ import { config } from 'dotenv';
 import { join } from 'path';
 import { DataSource } from 'typeorm';
 
-// .env лежит в apps/notification-service/, независимо от того, откуда запущена команда
 config({ path: join(__dirname, '..', '..', '.env'), quiet: true });
 
-/**
- * DataSource используется только CLI TypeORM (миграции).
- * Само приложение подключается через TypeOrmModule в app.module.ts.
- */
 export default new DataSource({
   type: 'postgres',
   host: process.env.DB_HOST ?? 'localhost',

@@ -1,21 +1,67 @@
 import { TeamDifficultyItem } from '../../clients/analytics-api/analytics-api.types';
 import { escapeHtml } from './text';
 
-export function formatFixtures(items: TeamDifficultyItem[]): string {
-  if (items.length === 0) {
-    return 'Данных по календарю пока нет, попробуйте позже.';
+const TEAM_COLUMN_WIDTH = 3;
+const DIFFICULTY_COLUMN_WIDTH = 5;
+const MATCHES_COLUMN_WIDTH = 4;
+
+const EMPTY_CELL = '-';
+const DOUBLE_GAMEWEEK_FLAG = 'DGW';
+const BLANK_GAMEWEEK_FLAG = 'BGW';
+
+const TABLE_HEADER_LABELS = {
+  team: 'Tm',
+  difficulty: 'Diff',
+  matches: 'Mtch',
+} as const;
+
+const NO_DATA_MESSAGE = 'No fixture data yet, please try again later.';
+const LEGEND =
+  'Difficulty: 1 easy, 5 hard. Easiest fixtures first. ' +
+  `${DOUBLE_GAMEWEEK_FLAG} double gameweek, ${BLANK_GAMEWEEK_FLAG} a gameweek without a match.`;
+
+function formatDifficulty(difficulty: number | null): string {
+  return difficulty === null ? EMPTY_CELL : difficulty.toFixed(2);
+}
+
+function formatGameweekFlags(teamItem: TeamDifficultyItem): string {
+  const flags = [
+    teamItem.has_double ? DOUBLE_GAMEWEEK_FLAG : '',
+    teamItem.has_blank ? BLANK_GAMEWEEK_FLAG : '',
+  ];
+  return flags.filter(Boolean).join(' ');
+}
+
+function formatTableHeader(): string {
+  return [
+    TABLE_HEADER_LABELS.team.padEnd(TEAM_COLUMN_WIDTH),
+    TABLE_HEADER_LABELS.difficulty.padStart(DIFFICULTY_COLUMN_WIDTH),
+    TABLE_HEADER_LABELS.matches.padStart(MATCHES_COLUMN_WIDTH),
+  ].join(' ');
+}
+
+function formatTableRow(teamItem: TeamDifficultyItem): string {
+  const cells = [
+    teamItem.team_short_name.padEnd(TEAM_COLUMN_WIDTH),
+    formatDifficulty(teamItem.difficulty).padStart(DIFFICULTY_COLUMN_WIDTH),
+    String(teamItem.matches_count).padStart(MATCHES_COLUMN_WIDTH),
+    formatGameweekFlags(teamItem),
+  ];
+  return cells.join(' ').trimEnd();
+}
+
+export function formatFixtures(teamItems: TeamDifficultyItem[]): string {
+  if (teamItems.length === 0) {
+    return NO_DATA_MESSAGE;
   }
-  const { horizon, as_of_gameweek } = items[0];
 
-  const header = `${'Ком'.padEnd(3)} ${'Слож'.padStart(5)} ${'Матч'.padStart(4)}`;
-  const lines = items.map((t) => {
-    const flags = [t.has_double ? 'DGW' : '', t.has_blank ? 'BGW' : ''].filter(Boolean).join(' ');
-    return `${t.team_short_name.padEnd(3)} ${(t.difficulty === null ? '-' : t.difficulty.toFixed(2)).padStart(5)} ${String(t.matches_count).padStart(4)} ${flags}`.trimEnd();
-  });
+  const { horizon, as_of_gameweek: asOfGameweek } = teamItems[0];
+  const tableRows = [formatTableHeader(), ...teamItems.map(formatTableRow)];
+  const title = `Fixture difficulty for the next ${horizon} gameweeks, starting from gameweek ${asOfGameweek}`;
 
-  const word = horizon === 3 ? 'тура' : 'туров';
-  const title = `Календарь на ${horizon} ${word}, начиная с тура ${as_of_gameweek}`;
-  const legend =
-    'Сложность: 1 легко, 5 тяжело. Сверху лёгкий календарь. DGW двойной тур, BGW есть тур без матча.';
-  return `<b>${escapeHtml(title)}</b>\n<pre>${escapeHtml([header, ...lines].join('\n'))}</pre>\n${escapeHtml(legend)}`;
+  return (
+    `<b>${escapeHtml(title)}</b>\n` +
+    `<pre>${escapeHtml(tableRows.join('\n'))}</pre>\n` +
+    escapeHtml(LEGEND)
+  );
 }

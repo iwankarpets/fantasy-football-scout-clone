@@ -16,8 +16,8 @@ export interface RecipientData {
 
 @Injectable()
 export class RecipientsRepository {
-  async upsert(d: RecipientData, m: EntityManager): Promise<void> {
-    await m.query(
+  async upsert(data: RecipientData, manager: EntityManager): Promise<void> {
+    await manager.query(
       `INSERT INTO recipients
          (user_id, telegram_chat_id, timezone, language, deadline_reminder_hours,
           notify_report, notify_injuries, notify_price, quiet_from, quiet_to)
@@ -33,41 +33,41 @@ export class RecipientsRepository {
          quiet_to = EXCLUDED.quiet_to,
          updated_at = now()`,
       [
-        d.user_id,
-        d.telegram_chat_id,
-        d.timezone,
-        d.language,
-        d.deadline_reminder_hours,
-        d.notify_report,
-        d.notify_injuries,
-        d.notify_price,
-        d.quiet_from,
-        d.quiet_to,
+        data.user_id,
+        data.telegram_chat_id,
+        data.timezone,
+        data.language,
+        data.deadline_reminder_hours,
+        data.notify_report,
+        data.notify_injuries,
+        data.notify_price,
+        data.quiet_from,
+        data.quiet_to,
       ],
     );
   }
 
   /** Возвращает число обновлённых строк (0: получателя ещё нет). */
   async updateSettings(
-    d: Omit<RecipientData, 'telegram_chat_id'>,
-    m: EntityManager,
+    data: Omit<RecipientData, 'telegram_chat_id'>,
+    manager: EntityManager,
   ): Promise<number> {
-    const res: [unknown[], number] = await m.query(
+    const res: [unknown[], number] = await manager.query(
       `UPDATE recipients SET
          timezone = $2, language = $3, deadline_reminder_hours = $4::int[],
          notify_report = $5, notify_injuries = $6, notify_price = $7,
          quiet_from = $8, quiet_to = $9, updated_at = now()
        WHERE user_id = $1`,
       [
-        d.user_id,
-        d.timezone,
-        d.language,
-        d.deadline_reminder_hours,
-        d.notify_report,
-        d.notify_injuries,
-        d.notify_price,
-        d.quiet_from,
-        d.quiet_to,
+        data.user_id,
+        data.timezone,
+        data.language,
+        data.deadline_reminder_hours,
+        data.notify_report,
+        data.notify_injuries,
+        data.notify_price,
+        data.quiet_from,
+        data.quiet_to,
       ],
     );
     return res[1];

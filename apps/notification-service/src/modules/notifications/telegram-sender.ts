@@ -3,11 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { Api } from 'grammy';
 
 export interface SendOptions {
-  /** Разметка сообщения; без неё текст уходит как есть. */
   parseMode?: 'HTML';
 }
 
-/** Только отправка. Приём сообщений остаётся в BotService, конфликта long polling нет. */
 @Injectable()
 export class TelegramSender {
   private readonly api: Api;

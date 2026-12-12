@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Bot } from 'grammy';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { Bot, Context } from 'grammy';
 import { BotCommand } from './bot-command.interface';
 import {
   AnalyticsApiClient,
@@ -8,32 +8,39 @@ import {
 } from '../../clients/analytics-api/analytics-api.client';
 import { formatReport } from '../formatters/report.formatter';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
-
-const NOT_READY_TEXT = 'Разбор тура пока не готов, попробуйте позже.';
+import { HTTP_STATUS_NOT_FOUND, REPORT_NOT_READY_TEXT } from './commands.constatnts';
 
 @Injectable()
 export class ReportCommand implements BotCommand {
   readonly name = 'report';
-  readonly description = 'Разбор ближайшего тура';
+  readonly description = 'Analysis of the upcoming gameweek';
   readonly inMenu = true;
 
   private readonly logger = new Logger(ReportCommand.name);
 
-  constructor(private readonly analytics: AnalyticsApiClient) {}
+  constructor(private readonly analyticsApiClient: AnalyticsApiClient) {}
 
-  register(bot: Bot) {
-    bot.command(this.name, async (ctx) => {
-      try {
-        const report = await this.analytics.latestReport();
-        await ctx.reply(formatReport(report), { parse_mode: 'HTML' });
-      } catch (e) {
-        this.logger.error(`/report failed: ${(e as Error).message}`);
-        if (e instanceof AnalyticsRequestError && e.status === 404) {
-          await ctx.reply(NOT_READY_TEXT);
-        } else {
-          await ctx.reply(e instanceof AnalyticsUnavailableError ? UNAVAILABLE_TEXT : FAILED_TEXT);
-        }
-      }
-    });
+  register(bot: Bot): void {
+    bot.command(this.name, (ctx) => this.handleCommand(ctx));
+  }
+
+  private async handleCommand(ctx: Context): Promise<void> {
+    try {
+      const gameweekReport = await this.analyticsApiClient.latestReport();
+      await ctx.reply(formatReport(gameweekReport), { parse_mode: 'HTML' });
+    } catch (error) {
+      this.logger.error(`/report failed: ${(error as Error).message}`);
+      await ctx.reply(this.getFailureText(error));
+    }
+  }
+
+  private getFailureText(error: unknown): string {
+    if (error instanceof AnalyticsRequestError && error.status === HTTP_STATUS_NOT_FOUND) {
+      return REPORT_NOT_READY_TEXT;
+    }
+    if (error instanceof AnalyticsUnavailableError) {
+      return UNAVAILABLE_TEXT;
+    }
+    return FAILED_TEXT;
   }
 }

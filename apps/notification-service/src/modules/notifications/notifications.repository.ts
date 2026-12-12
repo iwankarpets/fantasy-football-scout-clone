@@ -3,11 +3,6 @@ import { EntityManager } from 'typeorm';
 
 @Injectable()
 export class NotificationsRepository {
-  /**
-   * Создаёт уведомление каждому активному подписчику игрока.
-   * dedup_key включает event_id: одно событие даёт одно уведомление на пользователя.
-   * (Ключ по значению цены не подходит: цена 6.0 → 6.1 → 6.0 дала бы пропуск второго «6.0».)
-   */
   async createForWatchers(
     p: {
       playerId: number;

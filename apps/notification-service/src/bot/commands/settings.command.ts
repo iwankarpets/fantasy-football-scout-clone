@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Bot, Context, GrammyError } from 'grammy';
+import { Bot, CallbackQueryContext, CommandContext, Context, GrammyError } from 'grammy';
 import type { User } from 'grammy/types';
 import { BotCommand } from './bot-command.interface';
 import {
@@ -10,11 +10,15 @@ import {
 import {
   QUIET_PRESETS,
   REMINDER_OPTIONS,
+  SettingsMessage,
   TOGGLE_FIELDS,
   renderSettings,
 } from '../formatters/settings.formatter';
-
-const UNAVAILABLE = 'The service is temporarily unavailable, please try again later.';
+import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  SETTINGS_ACTION_TYPE,
+  SETTINGS_CALLBACK_PATTERN,
+} from './commands.constatnts';
 
 @Injectable()
 export class SettingsCommand implements BotCommand {
@@ -24,108 +28,111 @@ export class SettingsCommand implements BotCommand {
 
   private readonly logger = new Logger(SettingsCommand.name);
 
-  constructor(private readonly userApi: UserApiClient) {}
+  constructor(private readonly userApiClient: UserApiClient) {}
 
-  register(bot: Bot) {
-    bot.command(this.name, async (ctx) => {
-      const from = ctx.from;
-      if (!from) {
+  register(bot: Bot): void {
+    bot.command(this.name, (ctx) => this.handleCommand(ctx));
+    bot.callbackQuery(SETTINGS_CALLBACK_PATTERN, (ctx) => this.handleCallback(ctx));
+  }
+
+  private async handleCommand(ctx: CommandContext<Context>): Promise<void> {
+    const telegramUser = ctx.from;
+    if (!telegramUser) {
+      return;
+    }
+
+    try {
+      const userId = await this.resolveUserId(telegramUser);
+      const settings = await this.userApiClient.getSettings(userId);
+      const settingsMessage = renderSettings(settings);
+      await ctx.reply(settingsMessage.text, { reply_markup: settingsMessage.keyboard });
+    } catch (error) {
+      this.logger.error(
+        `/settings failed for telegram_id=${telegramUser.id}: ${(error as Error).message}`,
+      );
+      await ctx.reply(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+  }
+
+  private async handleCallback(ctx: CallbackQueryContext<Context>): Promise<void> {
+    const telegramUser = ctx.from;
+    const [, actionType, actionValue] = ctx.match as RegExpMatchArray;
+
+    try {
+      const userId = await this.resolveUserId(telegramUser);
+      const currentSettings = await this.userApiClient.getSettings(userId);
+      const settingsPatch = this.buildSettingsPatch(currentSettings, actionType, actionValue);
+
+      if (!settingsPatch) {
+        await ctx.answerCallbackQuery();
         return;
       }
 
-      try {
-        const userId = await this.resolveUserId(from);
-        const settings = await this.userApi.getSettings(userId);
-        const view = renderSettings(settings);
-        await ctx.reply(view.text, { reply_markup: view.keyboard });
-      } catch (e) {
-        this.logger.error(`/settings failed for telegram_id=${from.id}: ${(e as Error).message}`);
-        await ctx.reply(UNAVAILABLE);
-      }
-    });
-
-    // callback data: s:<kind>:<value>, где kind = t (переключатель), r (напоминание), q (тихие часы)
-    bot.callbackQuery(/^s:(t|r|q):(\w+)$/, async (ctx) => {
-      const from = ctx.from;
-      const [, kind, value] = ctx.match as RegExpMatchArray;
-
-      try {
-        const userId = await this.resolveUserId(from);
-        const current = await this.userApi.getSettings(userId);
-        const patch = this.buildPatch(current, kind, value);
-
-        if (!patch) {
-          await ctx.answerCallbackQuery();
-          return;
-        }
-
-        const updated = await this.userApi.updateSettings(userId, patch);
-        const view = renderSettings(updated);
-        await this.editMessage(ctx, view.text, view.keyboard);
-        await ctx.answerCallbackQuery();
-      } catch (e) {
-        this.logger.error(
-          `settings callback failed for telegram_id=${from.id}: ${(e as Error).message}`,
-        );
-        await ctx.answerCallbackQuery({ text: UNAVAILABLE, show_alert: true });
-      }
-    });
+      const updatedSettings = await this.userApiClient.updateSettings(userId, settingsPatch);
+      const settingsMessage = renderSettings(updatedSettings);
+      await this.editSettingsMessage(ctx, settingsMessage);
+      await ctx.answerCallbackQuery();
+    } catch (error) {
+      this.logger.error(
+        `settings callback failed for telegram_id=${telegramUser.id}: ${(error as Error).message}`,
+      );
+      await ctx.answerCallbackQuery({ text: SERVICE_UNAVAILABLE_MESSAGE, show_alert: true });
+    }
   }
 
-  /** user_id берём из user-service по telegram_id из сообщения; вручную его никто не вводит. */
-  private async resolveUserId(from: User): Promise<string> {
-    const { user } = await this.userApi.start({
-      telegram_id: from.id,
-      username: from.username ?? null,
-      language: from.language_code ?? null,
+  /** The user id comes from user-service by the telegram_id of the incoming message; nobody types it manually. */
+  private async resolveUserId(telegramUser: User): Promise<string> {
+    const { user } = await this.userApiClient.start({
+      telegram_id: telegramUser.id,
+      username: telegramUser.username ?? null,
+      language: telegramUser.language_code ?? null,
     });
     return user.id;
   }
 
-  private buildPatch(
-    current: SettingsView,
-    kind: string,
-    value: string,
+  private buildSettingsPatch(
+    currentSettings: SettingsView,
+    actionType: string,
+    actionValue: string,
   ): UpdateSettingsInput | null {
-    if (kind === 't') {
-      const field = TOGGLE_FIELDS[value as keyof typeof TOGGLE_FIELDS];
-      return field ? { [field]: !current[field] } : null;
+    if (actionType === SETTINGS_ACTION_TYPE.toggle) {
+      const toggleField = TOGGLE_FIELDS[actionValue as keyof typeof TOGGLE_FIELDS];
+      return toggleField ? { [toggleField]: !currentSettings[toggleField] } : null;
     }
 
-    if (kind === 'r') {
-      const hours = Number(value);
-      if (!(REMINDER_OPTIONS as readonly number[]).includes(hours)) {
+    if (actionType === SETTINGS_ACTION_TYPE.reminder) {
+      const reminderHours = Number(actionValue);
+      if (!(REMINDER_OPTIONS as readonly number[]).includes(reminderHours)) {
         return null;
       }
-      const next = new Set(current.deadline_reminder_hours);
-      if (!next.delete(hours)) {
-        next.add(hours);
+      const updatedReminderHours = new Set(currentSettings.deadline_reminder_hours);
+      if (!updatedReminderHours.delete(reminderHours)) {
+        updatedReminderHours.add(reminderHours);
       }
-      return { deadline_reminder_hours: [...next] };
+      return { deadline_reminder_hours: [...updatedReminderHours] };
     }
 
-    if (kind === 'q') {
-      const preset = QUIET_PRESETS[value];
-      // quiet_from и quiet_to всегда меняются вместе: user-service отклонит одно без другого
-      return preset ? { quiet_from: preset.from, quiet_to: preset.to } : null;
+    if (actionType === SETTINGS_ACTION_TYPE.quietHours) {
+      const quietPreset = QUIET_PRESETS[actionValue];
+      return quietPreset ? { quiet_from: quietPreset.from, quiet_to: quietPreset.to } : null;
     }
 
     return null;
   }
 
-  private async editMessage(
-    ctx: Context,
-    text: string,
-    keyboard: ReturnType<typeof renderSettings>['keyboard'],
-  ) {
+  private async editSettingsMessage(
+    ctx: CallbackQueryContext<Context>,
+    settingsMessage: SettingsMessage,
+  ): Promise<void> {
     try {
-      await ctx.editMessageText(text, { reply_markup: keyboard });
-    } catch (e) {
-      // Telegram возвращает 400, если текст и кнопки не изменились (например, повторное нажатие)
-      if (e instanceof GrammyError && e.description.includes('message is not modified')) {
+      await ctx.editMessageText(settingsMessage.text, {
+        reply_markup: settingsMessage.keyboard,
+      });
+    } catch (error) {
+      if (error instanceof GrammyError && error.description.includes('message is not modified')) {
         return;
       }
-      throw e;
+      throw error;
     }
   }
 }

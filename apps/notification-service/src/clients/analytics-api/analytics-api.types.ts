@@ -1,5 +1,3 @@
-// Копия форм ответов analytics-service: сервисы не импортируют код друг друга.
-
 export const TOP_METRICS = [
   'score',
   'form_3',

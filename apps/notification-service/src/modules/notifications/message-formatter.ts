@@ -1,4 +1,3 @@
-// 1. Описываем строгие контракты событий
 export interface PlayerStatusPayload {
   player_id: number;
   changed?: string[];
@@ -19,7 +18,6 @@ export interface DeadlinePayload {
   deadline_at: string;
 }
 
-// 2. Создаем объединение, где type — это "разметка"
 export type NotificationEvent =
   | { type: 'player_status'; payload: PlayerStatusPayload }
   | { type: 'player_price'; payload: PlayerPricePayload }
@@ -35,6 +33,10 @@ const STATUS: Record<string, string> = {
 
 const KNOWN_TYPES = ['player_status', 'player_price', 'deadline'] as const;
 
+const DEADLINE = 'deadline';
+const PLAYER_STATUS = 'player_status';
+const PLAYER_PRICE = 'player_price';
+
 export function toNotificationEvent(
   type: string,
   payload: Record<string, unknown>,
@@ -45,16 +47,15 @@ export function toNotificationEvent(
   return null;
 }
 
-// 3. Функция принимает единый объект события
 export function formatNotification(event: NotificationEvent, timezone = 'UTC'): string {
-  if (event.type === 'deadline') {
+  if (event.type === DEADLINE) {
     return (
       `⏰ ${event.payload.hours_left}h left until Gameweek ${event.payload.gameweek_number} deadline.\n` +
       `Deadline: ${formatDeadline(event.payload.deadline_at, timezone)}`
     );
   }
 
-  if (event.type === 'player_status') {
+  if (event.type === PLAYER_STATUS) {
     const { payload } = event;
     const changed = payload.changed ?? ['status'];
     const status = STATUS[payload.new_status] ?? payload.new_status;
@@ -70,7 +71,7 @@ export function formatNotification(event: NotificationEvent, timezone = 'UTC'): 
     return `${head}${chance}${news}`;
   }
 
-  if (event.type === 'player_price') {
+  if (event.type === PLAYER_PRICE) {
     const { payload } = event;
     const oldP = (payload.old_price / 10).toFixed(1);
     const newP = (payload.new_price / 10).toFixed(1);
@@ -91,7 +92,6 @@ function formatDeadline(iso: string, timezone: string): string {
     minute: '2-digit',
   };
   try {
-    // Изменено на en-GB для британского формата
     return `${new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: timezone }).format(date)} (${timezone})`;
   } catch {
     return `${new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: 'UTC' }).format(date)} (UTC)`;

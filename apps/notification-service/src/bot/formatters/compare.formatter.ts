@@ -1,126 +1,224 @@
 import { ComparePlayer, CompareResponse } from '../../clients/analytics-api/analytics-api.types';
-import { cut, escapeHtml } from './text';
+import { truncateText, escapeHtml } from './text';
 
-const LABEL_W = 7;
-const COL_W = 8; // 4 игрока: 7 + 1 + 4*8 = 40 символов, влезает в экран телефона
+const LABEL_COLUMN_WIDTH = 7;
+const PLAYER_COLUMN_WIDTH = 8;
+// 4 players: 7 + 1 + 4 * 8 = 40 characters, which fits a phone screen
+const PLAYER_NAME_MAX_LENGTH = PLAYER_COLUMN_WIDTH - 1;
 
-function line(label: string, cells: string[]): string {
-  return (label.padEnd(LABEL_W) + ' ' + cells.map((c) => c.padEnd(COL_W)).join('')).trimEnd();
+const PRICE_TENTHS_PER_MILLION = 10;
+const LEADER_MARK = '*';
+const EMPTY_CELL = '-';
+
+// Every label must fit into LABEL_COLUMN_WIDTH, otherwise the table columns shift
+const ROW_LABELS = {
+  team: 'Team',
+  position: 'Pos',
+  price: 'Price',
+  status: 'Status',
+  score: 'Rating',
+  positionRank: 'Rank',
+  form3: 'Form3',
+  form5: 'Form5',
+  minutesReliability: 'Mins%',
+  pointsPerMillion: 'Pts/m',
+  xgiPer90: 'xGI/90',
+  ownershipTrend: 'Own',
+  difficulty3: 'Diff3',
+  difficulty5: 'Diff5',
+  gameweekTypes3: 'GWs3',
+} as const;
+
+const STATUS_AVAILABLE = 'a';
+const STATUS_DOUBTFUL = 'd';
+const STATUSES_NOT_PLAYING = ['i', 's', 'u'];
+
+type BetterDirection = 'high' | 'low';
+
+function formatTableRow(label: string, cells: string[]): string {
+  const paddedCells = cells.map((cell) => cell.padEnd(PLAYER_COLUMN_WIDTH)).join('');
+  return `${label.padEnd(LABEL_COLUMN_WIDTH)} ${paddedCells}`.trimEnd();
 }
 
-/** Лидер строки помечается *; если все значения равны, пометок нет. */
-function numericRow(
+function findLeaderValue(values: number[], betterDirection?: BetterDirection): number | null {
+  if (!betterDirection || values.length < 2) {
+    return null;
+  }
+  const maxValue = Math.max(...values);
+  const minValue = Math.min(...values);
+  if (maxValue === minValue) {
+    return null;
+  }
+  return betterDirection === 'high' ? maxValue : minValue;
+}
+
+/** The row leader is marked with *; if all values are equal, nothing is marked. */
+function formatNumericRow(
   label: string,
   players: ComparePlayer[],
-  get: (p: ComparePlayer) => number | null | undefined,
-  fmt: (v: number) => string,
-  better?: 'high' | 'low',
+  getValue: (player: ComparePlayer) => number | null | undefined,
+  formatValue: (value: number) => string,
+  betterDirection?: BetterDirection,
 ): string {
-  const values = players.map((p) => get(p) ?? null);
-  const present = values.filter((v): v is number => v !== null);
+  const values = players.map((player) => getValue(player) ?? null);
+  const presentValues = values.filter((value): value is number => value !== null);
+  const leaderValue = findLeaderValue(presentValues, betterDirection);
 
-  let best: number | null = null;
-  if (better && present.length >= 2 && Math.max(...present) !== Math.min(...present)) {
-    best = better === 'high' ? Math.max(...present) : Math.min(...present);
-  }
-
-  return line(
-    label,
-    values.map((v) => (v === null ? '-' : fmt(v) + (best !== null && v === best ? '*' : ''))),
-  );
+  const cells = values.map((value) => {
+    if (value === null) {
+      return EMPTY_CELL;
+    }
+    return formatValue(value) + (value === leaderValue ? LEADER_MARK : '');
+  });
+  return formatTableRow(label, cells);
 }
 
-function statusText(status: string): string {
-  if (status === 'a') {
+function formatStatus(status: string): string {
+  if (status === STATUS_AVAILABLE) {
     return 'ok';
   }
-  if (status === 'd') {
+  if (status === STATUS_DOUBTFUL) {
     return '?';
   }
-  if (['i', 's', 'u'].includes(status)) {
+  if (STATUSES_NOT_PLAYING.includes(status)) {
     return 'X';
   }
   return status;
 }
 
-const f2 = (v: number) => v.toFixed(2);
+function formatFixtureFlags(player: ComparePlayer): string {
+  const flags = [
+    player.fixtures.has_double_3 ? 'DGW' : '',
+    player.fixtures.has_blank_3 ? 'BGW' : '',
+  ];
+  return flags.filter(Boolean).join(' ') || EMPTY_CELL;
+}
 
-export function formatCompare(res: CompareResponse): string {
-  const ps = res.players;
-  const rows = [
-    line(
+const formatOneDecimal = (value: number): string => value.toFixed(1);
+const formatTwoDecimals = (value: number): string => value.toFixed(2);
+const formatRank = (value: number): string => `#${value}`;
+const formatPercent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
+const formatSignedPercent = (fraction: number): string =>
+  `${fraction > 0 ? '+' : ''}${formatPercent(fraction)}`;
+
+export function formatCompare(comparison: CompareResponse): string {
+  const { players } = comparison;
+
+  const tableRows = [
+    formatTableRow(
       '',
-      ps.map((p) => cut(p.web_name, 7)),
+      players.map((player) => truncateText(player.web_name, PLAYER_NAME_MAX_LENGTH)),
     ),
-    line(
-      'Ком',
-      ps.map((p) => p.team_short_name),
+    formatTableRow(
+      ROW_LABELS.team,
+      players.map((player) => player.team_short_name),
     ),
-    line(
-      'Поз.',
-      ps.map((p) => p.position),
+    formatTableRow(
+      ROW_LABELS.position,
+      players.map((player) => player.position),
     ),
-    numericRow(
-      'Цена',
-      ps,
-      (p) => p.now_cost / 10,
-      (v) => v.toFixed(1),
+    formatNumericRow(
+      ROW_LABELS.price,
+      players,
+      (player) => player.now_cost / PRICE_TENTHS_PER_MILLION,
+      formatOneDecimal,
     ),
-    line(
-      'Статус',
-      ps.map((p) => statusText(p.status)),
+    formatTableRow(
+      ROW_LABELS.status,
+      players.map((player) => formatStatus(player.status)),
     ),
-    numericRow('Рейт.', ps, (p) => p.metrics?.score, f2, 'high'),
-    numericRow(
-      'Ранг',
-      ps,
-      (p) => p.metrics?.position_rank,
-      (v) => `#${v}`,
-      'low',
-    ),
-    numericRow('Форма3', ps, (p) => p.metrics?.form_3, f2, 'high'),
-    numericRow('Форма5', ps, (p) => p.metrics?.form_5, f2, 'high'),
-    numericRow(
-      'Минуты',
-      ps,
-      (p) => p.metrics?.minutes_reliability,
-      (v) => `${Math.round(v * 100)}%`,
+    formatNumericRow(
+      ROW_LABELS.score,
+      players,
+      (player) => player.metrics?.score,
+      formatTwoDecimals,
       'high',
     ),
-    numericRow('Оч/млн', ps, (p) => p.metrics?.points_per_million, f2, 'high'),
-    numericRow('xGI/90', ps, (p) => p.metrics?.xgi_per90_5, f2, 'high'),
-    numericRow(
-      'Влад.',
-      ps,
-      (p) => p.metrics?.ownership_trend,
-      (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`,
+    formatNumericRow(
+      ROW_LABELS.positionRank,
+      players,
+      (player) => player.metrics?.position_rank,
+      formatRank,
+      'low',
     ),
-    numericRow('Слож.3', ps, (p) => p.fixtures.difficulty_3, f2, 'low'),
-    numericRow('Слож.5', ps, (p) => p.fixtures.difficulty_5, f2, 'low'),
-    line(
-      'Туры3',
-      ps.map(
-        (p) =>
-          [p.fixtures.has_double_3 ? 'DGW' : '', p.fixtures.has_blank_3 ? 'BGW' : '']
-            .filter(Boolean)
-            .join(' ') || '-',
-      ),
+    formatNumericRow(
+      ROW_LABELS.form3,
+      players,
+      (player) => player.metrics?.form_3,
+      formatTwoDecimals,
+      'high',
     ),
+    formatNumericRow(
+      ROW_LABELS.form5,
+      players,
+      (player) => player.metrics?.form_5,
+      formatTwoDecimals,
+      'high',
+    ),
+    formatNumericRow(
+      ROW_LABELS.minutesReliability,
+      players,
+      (player) => player.metrics?.minutes_reliability,
+      formatPercent,
+      'high',
+    ),
+    formatNumericRow(
+      ROW_LABELS.pointsPerMillion,
+      players,
+      (player) => player.metrics?.points_per_million,
+      formatTwoDecimals,
+      'high',
+    ),
+    formatNumericRow(
+      ROW_LABELS.xgiPer90,
+      players,
+      (player) => player.metrics?.xgi_per90_5,
+      formatTwoDecimals,
+      'high',
+    ),
+    formatNumericRow(
+      ROW_LABELS.ownershipTrend,
+      players,
+      (player) => player.metrics?.ownership_trend,
+      formatSignedPercent,
+    ),
+    formatNumericRow(
+      ROW_LABELS.difficulty3,
+      players,
+      (player) => player.fixtures.difficulty_3,
+      formatTwoDecimals,
+      'low',
+    ),
+    formatNumericRow(
+      ROW_LABELS.difficulty5,
+      players,
+      (player) => player.fixtures.difficulty_5,
+      formatTwoDecimals,
+      'low',
+    ),
+    formatTableRow(ROW_LABELS.gameweekTypes3, players.map(formatFixtureFlags)),
   ];
 
   const title =
-    res.gameweek === null
-      ? 'Сравнение игроков'
-      : `Сравнение игроков, по итогам тура ${res.gameweek}`;
-  const notes = ['* лидер в строке. Слож.: 1 легко, 5 тяжело. Статус: ? сомнителен, X не сыграет.'];
-  if (res.mixed_positions) {
+    comparison.gameweek === null
+      ? 'Player comparison'
+      : `Player comparison, after gameweek ${comparison.gameweek}`;
+
+  const notes = [
+    `${LEADER_MARK} leader in the row. Diff: 1 easy, 5 hard. Status: ? doubtful, X will not play.`,
+  ];
+  if (comparison.mixed_positions) {
     notes.unshift(
-      'Игроки с разных позиций: опирайся на строку «Ранг» (место среди своей позиции).',
+      'Players from different positions: rely on the "Rank" row (rank within their own position).',
     );
   }
-  if (ps.some((p) => p.metrics === null)) {
-    notes.push('Для части игроков метрики ещё не рассчитаны.');
+  if (players.some((player) => player.metrics === null)) {
+    notes.push('Metrics are not calculated yet for some players.');
   }
 
-  return `<b>${escapeHtml(title)}</b>\n<pre>${escapeHtml(rows.join('\n'))}</pre>\n${escapeHtml(notes.join('\n'))}`;
+  return (
+    `<b>${escapeHtml(title)}</b>\n` +
+    `<pre>${escapeHtml(tableRows.join('\n'))}</pre>\n` +
+    escapeHtml(notes.join('\n'))
+  );
 }

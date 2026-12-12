@@ -1,14 +1,18 @@
 import { InlineKeyboard } from 'grammy';
 import type { SettingsView } from '../../clients/user-api/user-api.client';
+import { SETTINGS_ACTION_TYPE, buildSettingsCallbackData } from '../callbacks/settings.callback';
 
-/** Напоминания, которые публикует ingestion (за 24 и за 3 часа до дедлайна). */
+/** Reminders published by ingestion (24 and 3 hours before the deadline). */
 export const REMINDER_OPTIONS = [24, 3] as const;
 
-/** Готовые варианты тихих часов. Ключ попадает в callback data, поэтому короткий. */
-export const QUIET_PRESETS: Record<
-  string,
-  { from: string | null; to: string | null; label: string }
-> = {
+interface QuietPreset {
+  from: string | null;
+  to: string | null;
+  label: string;
+}
+
+/** Ready-made quiet hours. The key goes into callback data, so it is short. */
+export const QUIET_PRESETS: Record<string, QuietPreset> = {
   off: { from: null, to: null, label: 'Off' },
   n1: { from: '22:00', to: '08:00', label: '22:00–08:00' },
   n2: { from: '23:00', to: '07:00', label: '23:00–07:00' },
@@ -21,47 +25,92 @@ export const TOGGLE_FIELDS = {
   price: 'notify_price',
 } as const;
 
-const mark = (on: boolean) => (on ? '✅' : '❌');
+const QUIET_PRESET_BUTTONS_PER_ROW = 2;
+const SWITCHED_OFF_TEXT = 'off';
 
-export function renderSettings(s: SettingsView): { text: string; keyboard: InlineKeyboard } {
-  const reminders = REMINDER_OPTIONS.filter((h) => s.deadline_reminder_hours.includes(h));
-  const quiet =
-    s.quiet_from && s.quiet_to ? `${s.quiet_from}–${s.quiet_to} (${s.timezone})` : 'off';
+export interface SettingsMessage {
+  text: string;
+  keyboard: InlineKeyboard;
+}
 
-  const text = [
+const formatToggleMark = (isEnabled: boolean): string => (isEnabled ? '✅' : '❌');
+
+function formatQuietHours(settings: SettingsView): string {
+  if (!settings.quiet_from || !settings.quiet_to) {
+    return SWITCHED_OFF_TEXT;
+  }
+  return `${settings.quiet_from}–${settings.quiet_to} (${settings.timezone})`;
+}
+
+function formatReminders(settings: SettingsView): string {
+  const enabledReminderHours = REMINDER_OPTIONS.filter((hours) =>
+    settings.deadline_reminder_hours.includes(hours),
+  );
+  if (enabledReminderHours.length === 0) {
+    return SWITCHED_OFF_TEXT;
+  }
+  return enabledReminderHours.map((hours) => `${hours}h`).join(', ');
+}
+
+function buildSettingsText(settings: SettingsView): string {
+  return [
     'Notification settings',
     '',
-    `Gameweek report: ${mark(s.notify_report)}`,
-    `Injury and news alerts: ${mark(s.notify_injuries)}`,
-    `Price changes: ${mark(s.notify_price)}`,
-    `Deadline reminders: ${reminders.length ? reminders.map((h) => `${h}h`).join(', ') : 'off'}`,
-    `Quiet hours: ${quiet}`,
+    `Gameweek report: ${formatToggleMark(settings.notify_report)}`,
+    `Injury and news alerts: ${formatToggleMark(settings.notify_injuries)}`,
+    `Price changes: ${formatToggleMark(settings.notify_price)}`,
+    `Deadline reminders: ${formatReminders(settings)}`,
+    `Quiet hours: ${formatQuietHours(settings)}`,
   ].join('\n');
+}
+
+function buildSettingsKeyboard(settings: SettingsView): InlineKeyboard {
+  const { toggle, reminder, quietHours } = SETTINGS_ACTION_TYPE;
 
   const keyboard = new InlineKeyboard()
-    .text(`${mark(s.notify_report)} Gameweek report`, 's:t:report')
+    .text(
+      `${formatToggleMark(settings.notify_report)} Gameweek report`,
+      buildSettingsCallbackData(toggle, 'report'),
+    )
     .row()
-    .text(`${mark(s.notify_injuries)} Injuries and news`, 's:t:injuries')
+    .text(
+      `${formatToggleMark(settings.notify_injuries)} Injuries and news`,
+      buildSettingsCallbackData(toggle, 'injuries'),
+    )
     .row()
-    .text(`${mark(s.notify_price)} Price changes`, 's:t:price')
+    .text(
+      `${formatToggleMark(settings.notify_price)} Price changes`,
+      buildSettingsCallbackData(toggle, 'price'),
+    )
     .row();
 
-  for (const h of REMINDER_OPTIONS) {
+  for (const hours of REMINDER_OPTIONS) {
+    const isReminderEnabled = settings.deadline_reminder_hours.includes(hours);
     keyboard.text(
-      `${mark(s.deadline_reminder_hours.includes(h))} ${h}h before deadline`,
-      `s:r:${h}`,
+      `${formatToggleMark(isReminderEnabled)} ${hours}h before deadline`,
+      buildSettingsCallbackData(reminder, hours),
     );
   }
   keyboard.row();
 
-  const entries = Object.entries(QUIET_PRESETS);
-  entries.forEach(([key, p], i) => {
-    const active = p.from === s.quiet_from && p.to === s.quiet_to;
-    keyboard.text(`${active ? '🔘' : '⚪'} ${p.label}`, `s:q:${key}`);
-    if (i % 2 === 1) {
+  Object.entries(QUIET_PRESETS).forEach(([presetKey, preset], index) => {
+    const isActivePreset = preset.from === settings.quiet_from && preset.to === settings.quiet_to;
+    keyboard.text(
+      `${isActivePreset ? '🔘' : '⚪'} ${preset.label}`,
+      buildSettingsCallbackData(quietHours, presetKey),
+    );
+    const isLastButtonInRow = (index + 1) % QUIET_PRESET_BUTTONS_PER_ROW === 0;
+    if (isLastButtonInRow) {
       keyboard.row();
     }
   });
 
-  return { text, keyboard };
+  return keyboard;
+}
+
+export function renderSettings(settings: SettingsView): SettingsMessage {
+  return {
+    text: buildSettingsText(settings),
+    keyboard: buildSettingsKeyboard(settings),
+  };
 }

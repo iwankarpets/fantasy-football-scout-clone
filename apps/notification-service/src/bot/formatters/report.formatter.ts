@@ -4,84 +4,135 @@ import {
   ReportTeamFixture,
   StoredReport,
 } from '../../clients/analytics-api/analytics-api.types';
-import { escapeHtml as e } from './text';
+import { escapeHtml } from './text';
 
 const POSITION_ORDER: ReportPosition[] = ['GKP', 'DEF', 'MID', 'FWD'];
-const STATUS_TEXT: Record<string, string> = {
-  d: 'сомнителен',
-  i: 'травма',
-  s: 'дисквалификация',
+
+const PLAYER_STATUS_TEXT: Record<string, string> = {
+  d: 'doubtful',
+  i: 'injured',
+  s: 'suspended',
 };
 
-const price = (p: ReportPlayer): string => (p.now_cost / 10).toFixed(1);
-const fixtureMark = (p: ReportPlayer): string => (p.next_matches > 1 ? ' x2' : '');
-const base = (p: ReportPlayer): string =>
-  `${e(p.web_name)} ${e(p.team_short_name)} ${price(p)}${fixtureMark(p)}`;
-const num = (v: number | null, digits = 1): string => (v === null ? '-' : v.toFixed(digits));
+const PRICE_TENTHS_PER_MILLION = 10;
+const DIFFERENTIAL_OWNERSHIP_LIMIT_PERCENT = 10;
+const FIXTURE_HORIZON_GAMEWEEKS = 3;
 
-function teams(list: ReportTeamFixture[]): string {
-  return list.length === 0
-    ? 'нет'
-    : list.map((t) => `${e(t.team_short_name)} ${num(t.difficulty)}`).join(', ');
+const EMPTY_VALUE = '-';
+const NONE_SUITABLE_TEXT = 'none suitable';
+const DOUBLE_GAMEWEEK_MARK = ' x2';
+
+function formatPriceInMillions(player: ReportPlayer): string {
+  return (player.now_cost / PRICE_TENTHS_PER_MILLION).toFixed(1);
 }
 
-function utcStamp(iso: string): string {
-  const d = new Date(iso).toISOString();
-  return `${d.slice(8, 10)}.${d.slice(5, 7)} ${d.slice(11, 16)} UTC`;
+function formatDoubleGameweekMark(player: ReportPlayer): string {
+  return player.next_matches > 1 ? DOUBLE_GAMEWEEK_MARK : '';
 }
 
-export function formatReport(report: StoredReport): string {
-  const r = report.payload;
-  const out: string[] = [];
+function formatPlayerSummary(player: ReportPlayer): string {
+  const name = escapeHtml(player.web_name);
+  const team = escapeHtml(player.team_short_name);
+  return `${name} ${team} ${formatPriceInMillions(player)}${formatDoubleGameweekMark(player)}`;
+}
 
-  out.push(`<b>Разбор тура ${r.gameweek}</b>`);
-  const basis = r.metrics_gameweek === null ? '' : `Метрики по итогам тура ${r.metrics_gameweek}. `;
-  out.push(e(`${basis}Подготовлен ${utcStamp(report.generated_at)}.`));
+function formatNullableNumber(value: number | null, fractionDigits = 1): string {
+  return value === null ? EMPTY_VALUE : value.toFixed(fractionDigits);
+}
 
-  out.push('\n<b>Кого брать</b>');
-  for (const pos of POSITION_ORDER) {
-    const list = r.picks[pos] ?? [];
-    out.push(`${pos}: ${list.length === 0 ? 'нет подходящих' : list.map(base).join(', ')}`);
+function formatTeamFixtures(teamFixtures: ReportTeamFixture[]): string {
+  if (teamFixtures.length === 0) {
+    return 'none';
+  }
+  return teamFixtures
+    .map(
+      (teamFixture) =>
+        `${escapeHtml(teamFixture.team_short_name)} ${formatNullableNumber(teamFixture.difficulty)}`,
+    )
+    .join(', ');
+}
+
+/** Formats an ISO timestamp as "DD.MM HH:mm UTC". */
+function formatUtcTimestamp(isoTimestamp: string): string {
+  const isoString = new Date(isoTimestamp).toISOString(); // YYYY-MM-DDTHH:mm:ss.sssZ
+  const day = isoString.slice(8, 10);
+  const month = isoString.slice(5, 7);
+  const time = isoString.slice(11, 16);
+  return `${day}.${month} ${time} UTC`;
+}
+
+export function formatReport(storedReport: StoredReport): string {
+  const report = storedReport.payload;
+  const messageLines: string[] = [];
+
+  messageLines.push(`<b>Gameweek ${report.gameweek} analysis</b>`);
+  const metricsBasis =
+    report.metrics_gameweek === null ? '' : `Metrics as of gameweek ${report.metrics_gameweek}. `;
+  messageLines.push(
+    escapeHtml(`${metricsBasis}Generated ${formatUtcTimestamp(storedReport.generated_at)}.`),
+  );
+
+  messageLines.push('\n<b>Who to pick</b>');
+  for (const position of POSITION_ORDER) {
+    const pickedPlayers = report.picks[position] ?? [];
+    const pickedPlayersText =
+      pickedPlayers.length === 0
+        ? NONE_SUITABLE_TEXT
+        : pickedPlayers.map(formatPlayerSummary).join(', ');
+    messageLines.push(`${position}: ${pickedPlayersText}`);
   }
 
-  out.push('\n<b>Капитан</b>');
-  if (r.captains.length === 0) {
-    out.push('нет подходящих');
+  messageLines.push('\n<b>Captain</b>');
+  if (report.captains.length === 0) {
+    messageLines.push(NONE_SUITABLE_TEXT);
   }
-  r.captains.forEach((p, i) => {
-    out.push(`${i + 1}. ${base(p)} · форма ${num(p.form_5)} · сложность ${num(p.next_difficulty)}`);
+  report.captains.forEach((player, index) => {
+    const form = formatNullableNumber(player.form_5);
+    const difficulty = formatNullableNumber(player.next_difficulty);
+    messageLines.push(
+      `${index + 1}. ${formatPlayerSummary(player)} · form ${form} · difficulty ${difficulty}`,
+    );
   });
 
-  out.push('\n<b>Дифференциалы</b> (владение ниже 10%)');
-  if (r.differentials.length === 0) {
-    out.push('нет подходящих');
-  }
-  for (const p of r.differentials) {
-    out.push(`${base(p)} · влад. ${num(p.ownership_pct)}% · рейтинг ${num(p.score, 0)}`);
-  }
-
-  out.push('\n<b>Кого избегать</b>');
-  if (r.avoid.length === 0) {
-    out.push('популярных проблемных игроков нет');
-  }
-  for (const p of r.avoid) {
-    out.push(
-      `${e(p.web_name)} ${e(p.team_short_name)} · влад. ${num(p.ownership_pct)}% · ${e(STATUS_TEXT[p.status] ?? p.status)}`,
-    );
-  }
-
-  out.push('\n<b>Календарь на 3 тура</b> (1 легко, 5 тяжело)');
-  out.push(`Лёгкий: ${teams(r.fixtures.easiest)}`);
-  out.push(`Тяжёлый: ${teams(r.fixtures.hardest)}`);
-  if (r.fixtures.doubles.length > 0) {
-    out.push(`Двойной тур: ${e(r.fixtures.doubles.join(', '))}`);
-  }
-  if (r.fixtures.blanks.length > 0) {
-    out.push(`Есть тур без матча: ${e(r.fixtures.blanks.join(', '))}`);
-  }
-
-  out.push(
-    '\nx2 двойной тур. Статусы и новости меняются: проверь список наблюдения перед дедлайном.',
+  messageLines.push(
+    `\n<b>Differentials</b> (ownership below ${DIFFERENTIAL_OWNERSHIP_LIMIT_PERCENT}%)`,
   );
-  return out.join('\n');
+  if (report.differentials.length === 0) {
+    messageLines.push(NONE_SUITABLE_TEXT);
+  }
+  for (const player of report.differentials) {
+    const ownership = formatNullableNumber(player.ownership_pct);
+    const score = formatNullableNumber(player.score, 0);
+    messageLines.push(`${formatPlayerSummary(player)} · own. ${ownership}% · rating ${score}`);
+  }
+
+  messageLines.push('\n<b>Who to avoid</b>');
+  if (report.avoid.length === 0) {
+    messageLines.push('no popular players with problems');
+  }
+  for (const player of report.avoid) {
+    const name = escapeHtml(player.web_name);
+    const team = escapeHtml(player.team_short_name);
+    const ownership = formatNullableNumber(player.ownership_pct);
+    const statusText = escapeHtml(PLAYER_STATUS_TEXT[player.status] ?? player.status);
+    messageLines.push(`${name} ${team} · own. ${ownership}% · ${statusText}`);
+  }
+
+  messageLines.push(
+    `\n<b>Fixtures for the next ${FIXTURE_HORIZON_GAMEWEEKS} gameweeks</b> (1 easy, 5 hard)`,
+  );
+  messageLines.push(`Easiest: ${formatTeamFixtures(report.fixtures.easiest)}`);
+  messageLines.push(`Hardest: ${formatTeamFixtures(report.fixtures.hardest)}`);
+  if (report.fixtures.doubles.length > 0) {
+    messageLines.push(`Double gameweek: ${escapeHtml(report.fixtures.doubles.join(', '))}`);
+  }
+  if (report.fixtures.blanks.length > 0) {
+    messageLines.push(`Blank gameweek: ${escapeHtml(report.fixtures.blanks.join(', '))}`);
+  }
+
+  messageLines.push(
+    `\n${DOUBLE_GAMEWEEK_MARK.trim()} double gameweek. ` +
+      'Statuses and news change: check your watchlist before the deadline.',
+  );
+  return messageLines.join('\n');
 }

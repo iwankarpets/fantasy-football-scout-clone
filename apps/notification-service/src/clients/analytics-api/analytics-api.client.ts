@@ -10,22 +10,32 @@ import {
   TopPosition,
 } from './analytics-api.types';
 
-// тот же заголовок, что у UserApiClient
 export const INTERNAL_KEY_HEADER = 'x-internal-key';
-const REQUEST_TIMEOUT_MS = 5000;
 
-type Query = Record<string, string | number | undefined>;
-type TopParams = {
+const REQUEST_TIMEOUT_MS = 5000;
+const SERVER_ERROR_MIN_STATUS = 500;
+export const HTTP_STATUS_NOT_FOUND = 404;
+
+type HttpMethod = 'GET' | 'POST';
+type QueryParams = Record<string, string | number | undefined>;
+
+type TopQueryParams = {
   metric?: TopMetric;
   position?: TopPosition;
   limit?: number;
   gameweek?: number;
 };
 
-/** Сеть, таймаут или 5xx: сервис недоступен, можно ответить «попробуйте позже». */
-export class AnalyticsUnavailableError extends Error {}
-/** 4xx: запрос составлен неверно, это ошибка нашего кода. */
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+export class AnalyticsUnavailableError extends Error {
+  readonly name = 'AnalyticsUnavailableError';
+}
+
 export class AnalyticsRequestError extends Error {
+  readonly name = 'AnalyticsRequestError';
+
   constructor(
     message: string,
     readonly status: number,
@@ -37,23 +47,23 @@ export class AnalyticsRequestError extends Error {
 @Injectable()
 export class AnalyticsApiClient {
   private readonly baseUrl: string;
-  private readonly apiKey: string;
+  private readonly internalApiKey: string;
 
-  constructor(config: ConfigService) {
-    this.baseUrl = config.getOrThrow<string>('analyticsService.baseUrl');
-    this.apiKey = config.getOrThrow<string>('internalApiKey');
+  constructor(configService: ConfigService) {
+    this.baseUrl = configService.getOrThrow<string>('analyticsService.baseUrl');
+    this.internalApiKey = configService.getOrThrow<string>('internalApiKey');
   }
 
-  search(q: string, limit?: number): Promise<PlayerSearchItem[]> {
-    return this.get('/players/search', { q, limit });
+  search(searchQuery: string, limit?: number): Promise<PlayerSearchItem[]> {
+    return this.get('/players/search', { q: searchQuery, limit });
   }
 
-  playersByIds(ids: number[]): Promise<PlayerSearchItem[]> {
-    return this.get('/players/by-ids', { ids: ids.join(',') });
+  playersByIds(playerIds: number[]): Promise<PlayerSearchItem[]> {
+    return this.get('/players/by-ids', { ids: playerIds.join(',') });
   }
 
-  top(params: TopParams): Promise<PlayerTopResponse> {
-    return this.get('/players/top', params);
+  top(topQueryParams: TopQueryParams): Promise<PlayerTopResponse> {
+    return this.get('/players/top', topQueryParams);
   }
 
   fixtureDifficulty(horizon?: number): Promise<TeamDifficultyItem[]> {
@@ -68,51 +78,64 @@ export class AnalyticsApiClient {
     return this.post('/compare', { player_ids: playerIds });
   }
 
-  private get<T>(path: string, query: Query = {}): Promise<T> {
-    return this.request<T>('GET', path, query);
+  private get<T>(path: string, queryParams: QueryParams = {}): Promise<T> {
+    return this.sendRequest<T>('GET', path, queryParams);
   }
 
-  private post<T>(path: string, body: unknown): Promise<T> {
-    return this.request<T>('POST', path, {}, body);
+  private post<T>(path: string, requestBody: unknown): Promise<T> {
+    return this.sendRequest<T>('POST', path, {}, requestBody);
   }
 
-  private async request<T>(method: string, path: string, query: Query, body?: unknown): Promise<T> {
-    const url = new URL(path, this.baseUrl);
-    for (const [k, v] of Object.entries(query)) {
-      if (v !== undefined) {
-        url.searchParams.set(k, String(v));
+  private buildUrl(path: string, queryParams: QueryParams): URL {
+    const requestUrl = new URL(path, this.baseUrl);
+    for (const [paramName, paramValue] of Object.entries(queryParams)) {
+      if (paramValue !== undefined) {
+        requestUrl.searchParams.set(paramName, String(paramValue));
       }
     }
+    return requestUrl;
+  }
 
-    const headers: Record<string, string> = {
-      [INTERNAL_KEY_HEADER]: this.apiKey,
+  private buildHeaders(hasBody: boolean): Record<string, string> {
+    const requestHeaders: Record<string, string> = {
+      [INTERNAL_KEY_HEADER]: this.internalApiKey,
       accept: 'application/json',
     };
-    if (body !== undefined) {
-      headers['content-type'] = 'application/json';
+    if (hasBody) {
+      requestHeaders['content-type'] = 'application/json';
     }
+    return requestHeaders;
+  }
 
-    let res: Response;
+  private async sendRequest<T>(
+    method: HttpMethod,
+    path: string,
+    queryParams: QueryParams,
+    requestBody?: unknown,
+  ): Promise<T> {
+    const hasBody = requestBody !== undefined;
+
+    let response: Response;
     try {
-      res = await fetch(url, {
+      response = await fetch(this.buildUrl(path, queryParams), {
         method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: this.buildHeaders(hasBody),
+        body: hasBody ? JSON.stringify(requestBody) : undefined,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } catch (e) {
-      throw new AnalyticsUnavailableError(`analytics unreachable: ${(e as Error).message}`);
+    } catch (error) {
+      throw new AnalyticsUnavailableError(`analytics unreachable: ${getErrorMessage(error)}`);
     }
 
-    if (res.status >= 500) {
-      throw new AnalyticsUnavailableError(`analytics responded ${res.status}`);
+    if (response.status >= SERVER_ERROR_MIN_STATUS) {
+      throw new AnalyticsUnavailableError(`analytics responded ${response.status}`);
     }
-    if (!res.ok) {
+    if (!response.ok) {
       throw new AnalyticsRequestError(
-        `analytics responded ${res.status}: ${await res.text()}`,
-        res.status,
+        `analytics responded ${response.status}: ${await response.text()}`,
+        response.status,
       );
     }
-    return (await res.json()) as T;
+    return (await response.json()) as T;
   }
 }

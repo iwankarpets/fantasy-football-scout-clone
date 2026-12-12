@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Bot } from 'grammy';
+import { Bot, Context } from 'grammy';
 import { BotCommand } from './bot-command.interface';
 import {
   AnalyticsApiClient,
@@ -7,34 +7,43 @@ import {
 } from '../../clients/analytics-api/analytics-api.client';
 import { formatFixtures } from '../formatters/fixtures.formatter';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
+import { DEFAULT_HORIZON, FIXTURES_USAGE, SUPPORTED_HORIZONS } from './commands.constatnts';
 
-export const FIXTURES_USAGE = 'Использование: /fixtures [3|5]. По умолчанию 3 тура.';
+function parseHorizon(rawArgument: string): number | null {
+  if (rawArgument === '') {
+    return DEFAULT_HORIZON;
+  }
+  const horizon = Number(rawArgument);
+  return (SUPPORTED_HORIZONS as readonly number[]).includes(horizon) ? horizon : null;
+}
 
 @Injectable()
 export class FixturesCommand implements BotCommand {
   readonly name = 'fixtures';
-  readonly description = 'Календарь сложности: /fixtures [3|5]';
+  readonly description = `Fixture difficulty calendar: /fixtures [${SUPPORTED_HORIZONS.join('|')}]`;
   readonly inMenu = true;
 
   private readonly logger = new Logger(FixturesCommand.name);
 
-  constructor(private readonly analytics: AnalyticsApiClient) {}
+  constructor(private readonly analyticsApiClient: AnalyticsApiClient) {}
 
-  register(bot: Bot) {
-    bot.command(this.name, async (ctx) => {
-      const arg = ctx.match.trim();
-      if (arg !== '' && arg !== '3' && arg !== '5') {
-        await ctx.reply(FIXTURES_USAGE);
-        return;
-      }
+  register(bot: Bot): void {
+    bot.command(this.name, (ctx) => this.handleCommand(ctx, ctx.match.trim()));
+  }
 
-      try {
-        const items = await this.analytics.fixtureDifficulty(arg ? Number(arg) : 3);
-        await ctx.reply(formatFixtures(items), { parse_mode: 'HTML' });
-      } catch (e) {
-        this.logger.error(`/fixtures failed: ${(e as Error).message}`);
-        await ctx.reply(e instanceof AnalyticsUnavailableError ? UNAVAILABLE_TEXT : FAILED_TEXT);
-      }
-    });
+  private async handleCommand(ctx: Context, rawArgument: string): Promise<void> {
+    const horizon = parseHorizon(rawArgument);
+    if (horizon === null) {
+      await ctx.reply(FIXTURES_USAGE);
+      return;
+    }
+
+    try {
+      const teamDifficultyItems = await this.analyticsApiClient.fixtureDifficulty(horizon);
+      await ctx.reply(formatFixtures(teamDifficultyItems), { parse_mode: 'HTML' });
+    } catch (error) {
+      this.logger.error(`/fixtures failed: ${(error as Error).message}`);
+      await ctx.reply(error instanceof AnalyticsUnavailableError ? UNAVAILABLE_TEXT : FAILED_TEXT);
+    }
   }
 }

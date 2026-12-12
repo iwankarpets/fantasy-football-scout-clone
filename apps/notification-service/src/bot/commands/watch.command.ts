@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Bot, Context, InlineKeyboard } from 'grammy';
+import { Bot, CallbackQueryContext, CommandContext, Context, InlineKeyboard } from 'grammy';
 import type { User } from 'grammy/types';
 import { BotCommand } from './bot-command.interface';
 import { AnalyticsApiClient } from '../../clients/analytics-api/analytics-api.client';
@@ -8,143 +8,193 @@ import { UserApiClient } from '../../clients/user-api/user-api.client';
 import { playerLabel } from '../formatters/watch.formatter';
 import { editMessageSafe } from '../utils/edit-message';
 
-const SEARCH_LIMIT = 5;
-const MIN_QUERY_LENGTH = 2;
-const UNAVAILABLE = 'Сервис временно недоступен, попробуйте позже.';
-const USAGE =
-  'Чтобы следить за игроком, напиши /watch и имя, например: /watch salah или /watch салах.\n' +
-  'Список наблюдения: /watch без имени.';
+const PLAYER_SEARCH_LIMIT = 5;
+const MIN_SEARCH_QUERY_LENGTH = 2;
+const WATCHLIST_KEYWORD = 'list';
 
-interface Rendered {
+const SERVICE_UNAVAILABLE_MESSAGE =
+  'The service is temporarily unavailable, please try again later.';
+const WATCH_USAGE_MESSAGE =
+  'To follow a player, type /watch and a name, for example: /watch salah.\n' +
+  'Your watchlist: /watch without a name.';
+
+// Callback data format: watch:<action>:<playerId>
+const WATCH_CALLBACK_PATTERN = /^watch:(add|rm):(\d+)$/;
+
+type WatchCallbackAction = 'add' | 'rm';
+
+interface RenderedMessage {
   text: string;
   keyboard?: InlineKeyboard;
+}
+
+function buildWatchCallbackData(action: WatchCallbackAction, playerId: number): string {
+  return `watch:${action}:${playerId}`;
+}
+
+function buildWatchConfirmationText(isNewlyAdded: boolean, playerDescription: string): string {
+  const prefix = isNewlyAdded ? '✅ Now following' : 'ℹ️ Already following';
+  return `${prefix}: ${playerDescription}`;
 }
 
 @Injectable()
 export class WatchCommand implements BotCommand {
   readonly name = 'watch';
-  readonly description = 'Список наблюдения: /watch [имя игрока]';
+  readonly description = 'Watchlist: /watch [player name]';
   readonly inMenu = true;
 
   private readonly logger = new Logger(WatchCommand.name);
 
   constructor(
-    private readonly userApi: UserApiClient,
-    private readonly analytics: AnalyticsApiClient,
+    private readonly userApiClient: UserApiClient,
+    private readonly analyticsApiClient: AnalyticsApiClient,
   ) {}
 
-  register(bot: Bot) {
-    bot.command(this.name, async (ctx) => {
-      if (!ctx.from) {
-        return;
-      }
-      try {
-        await this.onCommand(ctx, ctx.from, ctx.match.trim());
-      } catch (e) {
-        this.logger.error(`/watch failed for telegram_id=${ctx.from.id}: ${(e as Error).message}`);
-        await ctx.reply(UNAVAILABLE);
-      }
-    });
-
-    bot.callbackQuery(/^watch:(add|rm):(\d+)$/, async (ctx) => {
-      // Кнопка не должна «крутиться» дольше необходимого
-      await ctx.answerCallbackQuery().catch(() => undefined);
-      if (!ctx.from) {
-        return;
-      }
-      const [, action, id] = ctx.match;
-      try {
-        await this.onCallback(ctx, ctx.from, action as 'add' | 'rm', Number(id));
-      } catch (e) {
-        this.logger.error(
-          `watch callback failed for telegram_id=${ctx.from.id}: ${(e as Error).message}`,
-        );
-        await ctx.reply(UNAVAILABLE);
-      }
-    });
+  register(bot: Bot): void {
+    bot.command(this.name, (ctx) => this.handleCommand(ctx));
+    bot.callbackQuery(WATCH_CALLBACK_PATTERN, (ctx) => this.handleCallback(ctx));
   }
 
-  private async onCommand(ctx: Context, from: User, query: string): Promise<void> {
-    const userId = await this.userApi.resolveUserId(from);
-
-    if (query === '' || query.toLowerCase() === 'list') {
-      const view = await this.renderList(userId);
-      await ctx.reply(view.text, { reply_markup: view.keyboard });
+  private async handleCommand(ctx: CommandContext<Context>): Promise<void> {
+    const telegramUser = ctx.from;
+    if (!telegramUser) {
       return;
     }
 
-    if (query.length < MIN_QUERY_LENGTH) {
-      await ctx.reply(USAGE);
-      return;
-    }
-
-    const found = await this.analytics.search(query, SEARCH_LIMIT);
-    if (found.length === 0) {
-      await ctx.reply(`Игрока «${query}» не нашёл. Попробуй написать фамилию иначе.`);
-    } else if (found.length === 1) {
-      const { changed } = await this.userApi.addToWatchlist(userId, found[0].id);
-      await ctx.reply(
-        `${changed ? '✅ Слежу за игроком' : 'ℹ️ Уже слежу за игроком'}: ${playerLabel(found[0])}`,
+    try {
+      await this.processCommand(ctx, telegramUser, ctx.match.trim());
+    } catch (error) {
+      this.logger.error(
+        `/watch failed for telegram_id=${telegramUser.id}: ${(error as Error).message}`,
       );
-    } else {
-      const kb = new InlineKeyboard();
-      for (const p of found) {
-        kb.text(playerLabel(p), `watch:add:${p.id}`).row();
-      }
-      await ctx.reply('Нашёл нескольких игроков, выбери нужного:', { reply_markup: kb });
+      await ctx.reply(SERVICE_UNAVAILABLE_MESSAGE);
     }
   }
 
-  private async onCallback(
+  private async handleCallback(ctx: CallbackQueryContext<Context>): Promise<void> {
+    // Answer immediately so the button does not keep spinning longer than necessary
+    await ctx.answerCallbackQuery().catch(() => undefined);
+
+    const telegramUser = ctx.from;
+    if (!telegramUser) {
+      return;
+    }
+
+    const [, action, rawPlayerId] = ctx.match as RegExpMatchArray;
+
+    try {
+      await this.processCallback(
+        ctx,
+        telegramUser,
+        action as WatchCallbackAction,
+        Number(rawPlayerId),
+      );
+    } catch (error) {
+      this.logger.error(
+        `watch callback failed for telegram_id=${telegramUser.id}: ${(error as Error).message}`,
+      );
+      await ctx.reply(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+  }
+
+  private async processCommand(
     ctx: Context,
-    from: User,
-    action: 'add' | 'rm',
+    telegramUser: User,
+    searchQuery: string,
+  ): Promise<void> {
+    const userId = await this.userApiClient.resolveUserId(telegramUser);
+
+    if (searchQuery === '' || searchQuery.toLowerCase() === WATCHLIST_KEYWORD) {
+      const watchlistMessage = await this.renderWatchlist(userId);
+      await ctx.reply(watchlistMessage.text, { reply_markup: watchlistMessage.keyboard });
+      return;
+    }
+
+    if (searchQuery.length < MIN_SEARCH_QUERY_LENGTH) {
+      await ctx.reply(WATCH_USAGE_MESSAGE);
+      return;
+    }
+
+    const candidates = await this.analyticsApiClient.search(searchQuery, PLAYER_SEARCH_LIMIT);
+
+    if (candidates.length === 0) {
+      await ctx.reply(
+        `Could not find a player "${searchQuery}". Try spelling the surname differently.`,
+      );
+      return;
+    }
+
+    if (candidates.length === 1) {
+      const [player] = candidates;
+      const { changed: isNewlyAdded } = await this.userApiClient.addToWatchlist(userId, player.id);
+      await ctx.reply(buildWatchConfirmationText(isNewlyAdded, playerLabel(player)));
+      return;
+    }
+
+    const keyboard = new InlineKeyboard();
+    for (const candidate of candidates) {
+      keyboard.text(playerLabel(candidate), buildWatchCallbackData('add', candidate.id)).row();
+    }
+    await ctx.reply('I found several players, please choose one:', { reply_markup: keyboard });
+  }
+
+  private async processCallback(
+    ctx: Context,
+    telegramUser: User,
+    action: WatchCallbackAction,
     playerId: number,
   ): Promise<void> {
-    const userId = await this.userApi.resolveUserId(from);
+    const userId = await this.userApiClient.resolveUserId(telegramUser);
 
     if (action === 'add') {
-      const { changed } = await this.userApi.addToWatchlist(userId, playerId);
-      const [p] = await this.analytics
+      const { changed: isNewlyAdded } = await this.userApiClient.addToWatchlist(userId, playerId);
+      const [player] = await this.analyticsApiClient
         .playersByIds([playerId])
         .catch(() => [] as PlayerSearchItem[]);
-      await editMessageSafe(
-        ctx,
-        `${changed ? '✅ Слежу за игроком' : 'ℹ️ Уже слежу за игроком'}: ${p ? playerLabel(p) : `#${playerId}`}`,
-      );
+      const playerDescription = player ? playerLabel(player) : `#${playerId}`;
+      await editMessageSafe(ctx, buildWatchConfirmationText(isNewlyAdded, playerDescription));
       return;
     }
 
-    await this.userApi.removeFromWatchlist(userId, playerId);
-    const view = await this.renderList(userId);
-    await editMessageSafe(ctx, view.text, view.keyboard);
+    await this.userApiClient.removeFromWatchlist(userId, playerId);
+    const watchlistMessage = await this.renderWatchlist(userId);
+    await editMessageSafe(ctx, watchlistMessage.text, watchlistMessage.keyboard);
   }
 
-  private async renderList(userId: string): Promise<Rendered> {
-    const items = await this.userApi.getWatchlist(userId);
-    if (items.length === 0) {
-      return { text: `Список наблюдения пуст.\n\n${USAGE}` };
+  private async renderWatchlist(userId: string): Promise<RenderedMessage> {
+    const watchlistItems = await this.userApiClient.getWatchlist(userId);
+    if (watchlistItems.length === 0) {
+      return { text: `Your watchlist is empty.\n\n${WATCH_USAGE_MESSAGE}` };
     }
 
-    const ids = items.map((i) => i.player_id);
-    // Если Analytics недоступен, список всё равно показываем, просто без имён
-    const players = await this.analytics.playersByIds(ids).catch((e: Error) => {
-      this.logger.warn(`names unavailable: ${e.message}`);
-      return [] as PlayerSearchItem[];
-    });
-    const byId = new Map(players.map((p) => [p.id, p]));
+    const watchedPlayerIds = watchlistItems.map((item) => item.player_id);
+    // If analytics is unavailable the list is still shown, just without player names
+    const watchedPlayers = await this.analyticsApiClient
+      .playersByIds(watchedPlayerIds)
+      .catch((error: Error) => {
+        this.logger.warn(`player names unavailable: ${error.message}`);
+        return [] as PlayerSearchItem[];
+      });
+    const playerById = new Map(watchedPlayers.map((player) => [player.id, player]));
 
-    const lines: string[] = [];
-    const kb = new InlineKeyboard();
-    ids.forEach((id, i) => {
-      const p = byId.get(id);
-      lines.push(`${i + 1}. ${p ? playerLabel(p) : `Игрок #${id}`}`);
-      kb.text(`✖ ${p ? p.web_name : `#${id}`}`, `watch:rm:${id}`).row();
+    const playerLines: string[] = [];
+    const keyboard = new InlineKeyboard();
+    watchedPlayerIds.forEach((playerId, index) => {
+      const player = playerById.get(playerId);
+      playerLines.push(`${index + 1}. ${player ? playerLabel(player) : `Player #${playerId}`}`);
+      keyboard
+        .text(
+          `✖ ${player ? player.web_name : `#${playerId}`}`,
+          buildWatchCallbackData('rm', playerId),
+        )
+        .row();
     });
 
     return {
-      text: `Список наблюдения (${ids.length}):\n${lines.join('\n')}\n\nНажми на кнопку, чтобы убрать игрока.`,
-      keyboard: kb,
+      text:
+        `Your watchlist (${watchedPlayerIds.length}):\n${playerLines.join('\n')}\n\n` +
+        'Tap a button to remove a player.',
+      keyboard,
     };
   }
 }

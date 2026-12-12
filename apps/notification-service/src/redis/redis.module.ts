@@ -15,8 +15,6 @@ export const REDIS = Symbol('REDIS');
         const client = new Redis({
           host: config.getOrThrow<string>('redis.host'),
           port: config.getOrThrow<number>('redis.port'),
-          // Команды сразу падают, если Redis недоступен, а не копятся в очереди:
-          // лимитер тогда пропускает запросы, а бот продолжает отвечать.
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
         });
