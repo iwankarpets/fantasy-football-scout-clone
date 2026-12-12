@@ -1,6 +1,5 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
-/** bigint приходит из pg строкой, переводим в number (Telegram ID безопасно помещается). */
 const bigintTransformer = {
   to: (value?: number) => value,
   from: (value?: string | null) => (value === null ? value : Number(value)),

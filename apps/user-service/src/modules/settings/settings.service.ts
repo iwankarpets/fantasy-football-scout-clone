@@ -1,95 +1,69 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
-import { z } from 'zod';
 import { UserSettingsChangedV1 } from '@app/contracts';
 import { OutboxService } from '../../events/outbox/outbox.service';
-import { SettingsRepository } from './settings.repository';
+import { NotificationSettings } from '../../database/entities/notification-settings.entity';
+import { UpdateSettingsInput } from './settings.schema';
+import { SettingsRepository, UserProfile } from './settings.repository';
 import { SettingsData, toSettingsData } from './settings.types';
 
-const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM');
-
-function isValidTimezone(tz: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export const updateSettingsSchema = z
-  .object({
-    deadline_reminder_hours: z
-      .array(z.number().int().min(1).max(168))
-      .max(5)
-      .transform((a) => [...new Set(a)].sort((x, y) => y - x)),
-    notify_report: z.boolean(),
-    notify_injuries: z.boolean(),
-    notify_price: z.boolean(),
-    quiet_from: hhmm.nullable(),
-    quiet_to: hhmm.nullable(),
-    // timezone и language хранятся в users, но меняются вместе с настройками
-    timezone: z.string().refine(isValidTimezone, 'unknown timezone'),
-    language: z.string().min(2).max(5),
-  })
-  .partial()
-  .strict();
-
-export type UpdateSettings = z.output<typeof updateSettingsSchema>;
 export type SettingsView = SettingsData & { timezone: string; language: string };
+
+const hasUnpairedQuietHours = (settings: NotificationSettings): boolean =>
+  (settings.quiet_from === null) !== (settings.quiet_to === null);
+
+const toSettingsView = (
+  settings: NotificationSettings,
+  profile: UserProfile,
+  profilePatch: Partial<UserProfile> = {},
+): SettingsView => ({
+  ...toSettingsData(settings),
+  timezone: profilePatch.timezone ?? profile.timezone,
+  language: profilePatch.language ?? profile.language,
+});
 
 @Injectable()
 export class SettingsService {
   constructor(
     private readonly dataSource: DataSource,
-    private readonly repository: SettingsRepository,
-    private readonly outbox: OutboxService,
+    private readonly settingsRepository: SettingsRepository,
+    private readonly outboxService: OutboxService,
   ) {}
 
   async get(userId: string): Promise<SettingsView> {
-    const profile = await this.repository.findProfile(userId);
-    const settings = await this.repository.find(userId);
+    const profile = await this.settingsRepository.findProfile(userId);
+    const settings = await this.settingsRepository.find(userId);
     if (!profile || !settings) {
       throw new NotFoundException('User not found');
     }
-    return {
-      ...toSettingsData(settings),
-      timezone: profile.timezone,
-      language: profile.language,
-    };
+    return toSettingsView(settings, profile);
   }
 
-  /** Меняет настройки и пишет user.settings_changed со всеми текущими значениями (одна транзакция). */
-  async update(userId: string, patch: UpdateSettings): Promise<SettingsView> {
-    const { timezone, language, ...settingsPatch } = patch;
+  update(userId: string, input: UpdateSettingsInput): Promise<SettingsView> {
+    const { timezone, language, ...settingsPatch } = input;
 
     return this.dataSource.transaction(async (manager) => {
-      const profile = await this.repository.findProfileForUpdate(userId, manager);
+      const profile = await this.settingsRepository.findProfileForUpdate(userId, manager);
       if (!profile) {
         throw new NotFoundException('User not found');
       }
 
-      await this.repository.updateProfile(userId, { timezone, language }, manager);
+      await this.settingsRepository.updateProfile(userId, { timezone, language }, manager);
 
-      const settings = await this.repository.patch(userId, settingsPatch, manager);
+      const settings = await this.settingsRepository.patch(userId, settingsPatch, manager);
       if (!settings) {
         throw new NotFoundException('Settings not found');
       }
-      // Исключение откатит всю транзакцию, включая обновление users
-      if ((settings.quiet_from === null) !== (settings.quiet_to === null)) {
+      if (hasUnpairedQuietHours(settings)) {
         throw new BadRequestException('quiet_from and quiet_to must be set together');
       }
 
-      const result: SettingsView = {
-        ...toSettingsData(settings),
-        timezone: timezone ?? profile.timezone,
-        language: language ?? profile.language,
-      };
-      await this.outbox.add(UserSettingsChangedV1, { user_id: userId, ...result }, manager, {
+      const view = toSettingsView(settings, profile, { timezone, language });
+      await this.outboxService.add(UserSettingsChangedV1, { user_id: userId, ...view }, manager, {
         correlationId: randomUUID(),
       });
-      return result;
+      return view;
     });
   }
 }

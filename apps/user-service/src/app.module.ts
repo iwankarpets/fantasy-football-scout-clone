@@ -3,6 +3,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MessagingModule } from '@app/messaging';
 import configuration from './config/configuration';
+import { createMessagingOptions } from './config/messaging.config';
+import { createTypeOrmOptions } from './config/typeorm.config';
 import { EventsModule } from './events/events.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { UsersModule } from './modules/users/users.module';
@@ -17,22 +19,11 @@ import { WatchlistModule } from './modules/watchlist/watchlist.module';
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres' as const,
-        host: config.get<string>('database.host'),
-        port: config.get<number>('database.port'),
-        username: config.get<string>('database.username'),
-        password: config.get<string>('database.password'),
-        database: config.get<string>('database.name'),
-        autoLoadEntities: true,
-        synchronize: false,
-      }),
+      useFactory: createTypeOrmOptions,
     }),
     MessagingModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        url: config.getOrThrow<string>('rabbitmq.url'),
-      }),
+      useFactory: createMessagingOptions,
     }),
     EventsModule,
     SettingsModule,

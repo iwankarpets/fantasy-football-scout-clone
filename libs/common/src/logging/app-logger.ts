@@ -45,8 +45,6 @@ export class AppLogger implements LoggerService {
       return;
     }
 
-    // Nest передаёт контекст последним строковым аргументом,
-    // а для error() ещё и stack перед ним: error(msg, stack, context)
     let context: string | undefined;
     let stack: string | undefined;
     const rest = [...params];

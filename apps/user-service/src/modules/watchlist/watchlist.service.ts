@@ -1,61 +1,82 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
+import { z } from 'zod';
 import { UserWatchlistChangedV1 } from '@app/contracts';
 import { OutboxService } from '../../events/outbox/outbox.service';
 import { WatchlistRepository } from './watchlist.repository';
+
+type WatchlistAction = z.input<(typeof UserWatchlistChangedV1)['dataSchema']>['action'];
+
+export interface WatchlistEntry {
+  player_id: number;
+  added_at: Date;
+}
+
+export interface WatchlistChangeResult {
+  changed: boolean;
+}
 
 @Injectable()
 export class WatchlistService {
   constructor(
     private readonly dataSource: DataSource,
-    private readonly repository: WatchlistRepository,
-    private readonly outbox: OutboxService,
+    private readonly watchlistRepository: WatchlistRepository,
+    private readonly outboxService: OutboxService,
   ) {}
 
-  async list(userId: string) {
-    await this.assertUser(userId);
-    const rows = await this.repository.list(userId);
-    return rows.map((r) => ({ player_id: r.player_id, added_at: r.added_at }));
+  async list(userId: string): Promise<WatchlistEntry[]> {
+    await this.assertUserExists(userId);
+    const rows = await this.watchlistRepository.list(userId);
+    return rows.map((row) => ({ player_id: row.player_id, added_at: row.added_at }));
   }
 
-  /** changed: false, если игрок уже был в списке (событие в этом случае не создаётся). */
-  add(userId: string, playerId: number): Promise<{ changed: boolean }> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.assertUser(userId, manager);
-      const changed = await this.repository.add(userId, playerId, manager);
-      return this.emit(changed, 'added', userId, playerId, manager);
-    });
+  add(userId: string, playerId: number): Promise<WatchlistChangeResult> {
+    return this.applyChange(userId, playerId, 'added', (manager) =>
+      this.watchlistRepository.add(userId, playerId, manager),
+    );
   }
 
-  remove(userId: string, playerId: number): Promise<{ changed: boolean }> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.assertUser(userId, manager);
-      const changed = await this.repository.remove(userId, playerId, manager);
-      return this.emit(changed, 'removed', userId, playerId, manager);
-    });
+  remove(userId: string, playerId: number): Promise<WatchlistChangeResult> {
+    return this.applyChange(userId, playerId, 'removed', (manager) =>
+      this.watchlistRepository.remove(userId, playerId, manager),
+    );
   }
 
-  private async emit(
-    changed: boolean,
-    action: 'added' | 'removed',
+  private applyChange(
     userId: string,
     playerId: number,
-    manager: EntityManager,
-  ): Promise<{ changed: boolean }> {
-    if (changed) {
-      await this.outbox.add(
-        UserWatchlistChangedV1,
-        { user_id: userId, player_id: playerId, action },
-        manager,
-        { correlationId: randomUUID() },
-      );
-    }
-    return { changed };
+    action: WatchlistAction,
+    mutate: (manager: EntityManager) => Promise<boolean>,
+  ): Promise<WatchlistChangeResult> {
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertUserExists(userId, manager);
+
+      const changed = await mutate(manager);
+      if (changed) {
+        await this.announceChange(userId, playerId, action, manager);
+      }
+      return { changed };
+    });
   }
 
-  private async assertUser(userId: string, manager?: EntityManager): Promise<void> {
-    if (!(await this.repository.userExists(userId, manager))) {
+  private async announceChange(
+    userId: string,
+    playerId: number,
+    action: WatchlistAction,
+    manager: EntityManager,
+  ): Promise<void> {
+    await this.outboxService.add(
+      UserWatchlistChangedV1,
+      { user_id: userId, player_id: playerId, action },
+      manager,
+      { correlationId: randomUUID() },
+    );
+  }
+
+  private async assertUserExists(userId: string, manager?: EntityManager): Promise<void> {
+    const exists = await this.watchlistRepository.userExists(userId, manager);
+    if (!exists) {
       throw new NotFoundException('User not found');
     }
   }

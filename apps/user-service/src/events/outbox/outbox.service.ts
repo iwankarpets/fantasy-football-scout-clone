@@ -9,6 +9,8 @@ export interface OutboxAddOptions {
   dedupKey?: string;
 }
 
+const EVENT_SOURCE = 'user-service';
+
 @Injectable()
 export class OutboxService {
   /** Пишет событие в outbox в транзакции manager. false: событие с таким dedup_key уже есть. */
@@ -20,7 +22,7 @@ export class OutboxService {
   ): Promise<boolean> {
     const id = randomUUID();
     const event = createEvent(def, data, {
-      source: 'user-service',
+      source: EVENT_SOURCE,
       eventId: id,
       correlationId: opts.correlationId,
     });

@@ -13,7 +13,7 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly rabbit: RabbitService,
+    private readonly rabbitService: RabbitService,
   ) {}
 
   onModuleInit(): void {
@@ -27,7 +27,6 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** setTimeout instead of setInterval: the next tick starts only after the previous one finishes. */
   private schedule(delay: number): void {
     if (this.stopped) {
       return;
@@ -42,7 +41,6 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     try {
       const sent = await this.tick();
       if (sent === BATCH_SIZE) {
-        // queue is not empty, do not wait
         next = 0;
       }
     } catch (e) {
@@ -51,14 +49,12 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
     this.schedule(next);
   }
 
-  /** Returns the number of sent events. */
   private async tick(): Promise<number> {
-    return this.dataSource.transaction(async (m) => {
-      // SKIP LOCKED: multiple service instances will not grab the same rows
+    return this.dataSource.transaction(async (manager) => {
       const rows: {
         id: string;
         payload: { type: string; event_id: string; occurred_at: string };
-      }[] = await m.query(
+      }[] = await manager.query(
         `SELECT id, payload
              FROM outbox_events
             WHERE published_at IS NULL
@@ -74,19 +70,19 @@ export class OutboxPublisher implements OnModuleInit, OnModuleDestroy {
       const sentIds: string[] = [];
       for (const row of rows) {
         try {
-          await this.rabbit.publish(row.payload);
+          await this.rabbitService.publish(row.payload);
           sentIds.push(row.id);
-        } catch (e) {
-          // Stop on the first error: order is preserved, the rest will be sent on the next tick
-          this.logger.warn(`Failed to send ${row.id}: ${(e as Error).message}`);
+        } catch (error) {
+          this.logger.warn(`Failed to send ${row.id}: ${(error as Error).message}`);
           break;
         }
       }
 
       if (sentIds.length > 0) {
-        await m.query(`UPDATE outbox_events SET published_at = now() WHERE id = ANY($1::uuid[])`, [
-          sentIds,
-        ]);
+        await manager.query(
+          `UPDATE outbox_events SET published_at = now() WHERE id = ANY($1::uuid[])`,
+          [sentIds],
+        );
       }
       return sentIds.length;
     });

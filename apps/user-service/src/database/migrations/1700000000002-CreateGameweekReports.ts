@@ -13,7 +13,7 @@ export class CreateGameweekReports1700000000002 implements MigrationInterface {
         payload         jsonb NOT NULL
       )
     `);
-    // один отчёт на тур: повторная генерация перезаписывает
+
     await q.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS uq_gameweek_reports_gameweek
         ON gameweek_reports (gameweek_number)
