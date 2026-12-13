@@ -43,7 +43,7 @@ services:
       timeout: 5s
       retries: 10
 
-  шngestion-service:
+  ingestion-service:
     build:
       context: .
       dockerfile: apps/ingestion-service/Dockerfile
