@@ -6,6 +6,10 @@ import { ApiExcludeController } from '@nestjs/swagger';
 export class HealthController {
   @Get()
   check() {
-    return { status: 'ok' };
+    return {
+      status: 'ok',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    };
   }
 }

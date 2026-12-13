@@ -7,12 +7,6 @@ const MAX_PER_TICK = 50;
 
 type OutboxEnvelope = Parameters<RabbitService['publish']>[0];
 
-/**
- * Фоновая задача: раз в секунду берёт неотправленные строки outbox_events и отправляет их в RabbitMQ.
- * Строка блокируется (SKIP LOCKED) на время отправки, поэтому несколько копий сервиса
- * не хватают одну и ту же. Если сервис упал между отправкой и пометкой, событие уйдёт повторно:
- * получатель отсекает дубли по event_id.
- */
 @Injectable()
 export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(OutboxPublisher.name);
@@ -67,7 +61,9 @@ export class OutboxPublisher implements OnApplicationBootstrap, OnModuleDestroy 
       }
 
       await this.rabbitService.publish(rows[0].payload);
-      await m.query('UPDATE outbox_events SET published_at = now() WHERE id = $1', [rows[0].id]);
+      await manager.query('UPDATE outbox_events SET published_at = now() WHERE id = $1', [
+        rows[0].id,
+      ]);
       return true;
     });
   }

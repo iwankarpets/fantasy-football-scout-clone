@@ -2,7 +2,8 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@n
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { parseWith } from '../common/zod.util';
-import { startUserSchema, UsersService } from './users.service';
+import { UsersService } from './users.service';
+import { startUserSchema } from './start-user.schema';
 
 @ApiTags('users')
 @ApiSecurity('internal-key')

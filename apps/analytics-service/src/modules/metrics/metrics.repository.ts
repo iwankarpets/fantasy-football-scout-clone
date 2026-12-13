@@ -3,7 +3,8 @@ import { DataSource } from 'typeorm';
 
 import { MatchRecord } from './calculators/types';
 import { PlayerMetricsRow, PlayerSource } from './metrics.types';
-import { bulkUpsert, TableSpec } from '../sync/bulk.upsert';
+import { bulkUpsert } from '../sync/bulk.upsert';
+import { TableSpec } from '../sync/sync.types';
 
 const PLAYER_METRICS_TABLE: TableSpec = {
   table: 'player_metrics',

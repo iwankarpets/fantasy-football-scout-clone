@@ -1,11 +1,5 @@
-import { TableSpec } from './bulk.upsert';
+import { TableSpec } from './sync.types';
 
-/**
- * Описание таблиц-копий: имя таблицы, колонки с типами и первичный ключ.
- * Имена колонок совпадают с полями ответов /internal/* в ingestion-service.
- * Значения подставляются в SQL строкой, поэтому приходят только из этих констант,
- * но никогда из внешнего ввода.
- */
 export const ELEMENT_TYPES: TableSpec = {
   table: 'element_types_read',
   pk: ['id'],

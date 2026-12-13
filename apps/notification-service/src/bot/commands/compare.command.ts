@@ -7,7 +7,7 @@ import {
 } from '../../clients/analytics-api/analytics-api.client';
 import { PlayerSearchItem } from '../../clients/analytics-api/analytics-api.types';
 import { formatCompare } from '../formatters/compare.formatter';
-import { playerLabel } from '../formatters/watch.formatter';
+import { formatPlayerLabel } from '../formatters/watch.formatter';
 import { COMPARE_USAGE, MAX_PLAYERS, MIN_PLAYERS, parseCompareNames } from '../args/compare.args';
 import { FAILED_TEXT, UNAVAILABLE_TEXT } from './messages';
 import { COMPARE_CALLBACK_PATTERN, COMPARE_CALLBACK_PREFIX } from './commands.constatnts';
@@ -137,7 +137,9 @@ export class CompareCommand implements BotCommand {
       const isValidPlayerCount =
         comparedPlayerIds.length >= MIN_PLAYERS && comparedPlayerIds.length <= MAX_PLAYERS;
       if (isValidPlayerCount) {
-        keyboard.text(playerLabel(candidate), buildCompareCallbackData(comparedPlayerIds)).row();
+        keyboard
+          .text(formatPlayerLabel(candidate), buildCompareCallbackData(comparedPlayerIds))
+          .row();
       }
     }
 

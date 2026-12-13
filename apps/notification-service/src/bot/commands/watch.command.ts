@@ -5,7 +5,7 @@ import { BotCommand } from './bot-command.interface';
 import { AnalyticsApiClient } from '../../clients/analytics-api/analytics-api.client';
 import { PlayerSearchItem } from '../../clients/analytics-api/analytics-api.types';
 import { UserApiClient } from '../../clients/user-api/user-api.client';
-import { playerLabel } from '../formatters/watch.formatter';
+import { formatPlayerLabel } from '../formatters/watch.formatter';
 import { editMessageSafe } from '../utils/edit-message';
 
 const PLAYER_SEARCH_LIMIT = 5;
@@ -18,7 +18,6 @@ const WATCH_USAGE_MESSAGE =
   'To follow a player, type /watch and a name, for example: /watch salah.\n' +
   'Your watchlist: /watch without a name.';
 
-// Callback data format: watch:<action>:<playerId>
 const WATCH_CALLBACK_PATTERN = /^watch:(add|rm):(\d+)$/;
 
 type WatchCallbackAction = 'add' | 'rm';
@@ -127,13 +126,15 @@ export class WatchCommand implements BotCommand {
     if (candidates.length === 1) {
       const [player] = candidates;
       const { changed: isNewlyAdded } = await this.userApiClient.addToWatchlist(userId, player.id);
-      await ctx.reply(buildWatchConfirmationText(isNewlyAdded, playerLabel(player)));
+      await ctx.reply(buildWatchConfirmationText(isNewlyAdded, formatPlayerLabel(player)));
       return;
     }
 
     const keyboard = new InlineKeyboard();
     for (const candidate of candidates) {
-      keyboard.text(playerLabel(candidate), buildWatchCallbackData('add', candidate.id)).row();
+      keyboard
+        .text(formatPlayerLabel(candidate), buildWatchCallbackData('add', candidate.id))
+        .row();
     }
     await ctx.reply('I found several players, please choose one:', { reply_markup: keyboard });
   }
@@ -151,7 +152,7 @@ export class WatchCommand implements BotCommand {
       const [player] = await this.analyticsApiClient
         .playersByIds([playerId])
         .catch(() => [] as PlayerSearchItem[]);
-      const playerDescription = player ? playerLabel(player) : `#${playerId}`;
+      const playerDescription = player ? formatPlayerLabel(player) : `#${playerId}`;
       await editMessageSafe(ctx, buildWatchConfirmationText(isNewlyAdded, playerDescription));
       return;
     }
@@ -181,7 +182,9 @@ export class WatchCommand implements BotCommand {
     const keyboard = new InlineKeyboard();
     watchedPlayerIds.forEach((playerId, index) => {
       const player = playerById.get(playerId);
-      playerLines.push(`${index + 1}. ${player ? playerLabel(player) : `Player #${playerId}`}`);
+      playerLines.push(
+        `${index + 1}. ${player ? formatPlayerLabel(player) : `Player #${playerId}`}`,
+      );
       keyboard
         .text(
           `✖ ${player ? player.web_name : `#${playerId}`}`,

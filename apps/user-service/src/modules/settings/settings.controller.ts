@@ -2,7 +2,8 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, UseGuards } from '@
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { parseWith } from '../common/zod.util';
-import { SettingsService, updateSettingsSchema } from './settings.service';
+import { SettingsService } from './settings.service';
+import { updateSettingsSchema } from './settings.schema';
 
 @ApiTags('settings')
 @ApiSecurity('internal-key')
