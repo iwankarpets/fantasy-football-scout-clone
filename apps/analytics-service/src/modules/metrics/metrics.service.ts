@@ -91,7 +91,7 @@ export class MetricsService {
     }
 
     const [players, historyByPlayerId] = await Promise.all([
-      this.repository.findPlayers(),
+      this.repository.findPlayers(gameweek),
       this.repository.findHistoryUpTo(gameweek),
     ]);
 

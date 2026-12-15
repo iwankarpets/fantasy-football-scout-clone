@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-
 import { MatchRecord } from './calculators/types';
 import { PlayerMetricsRow, PlayerSource } from './metrics.types';
 import { bulkUpsert } from '../sync/bulk.upsert';
@@ -49,23 +48,43 @@ export class MetricsRepository {
   constructor(private readonly dataSource: DataSource) {}
 
   async findLatestComputableGameweek(): Promise<number | null> {
-    const [{ lastFinishedGameweek, lastLoadedRound }] = await this.dataSource.query(`
-      SELECT (SELECT max(id) FROM gameweeks_read WHERE finished) AS "lastFinishedGameweek",
+    const [{ lastCompletedGameweek, lastLoadedRound }] = await this.dataSource.query(`
+      SELECT (
+               SELECT max(event) FROM (
+                 SELECT event
+                 FROM fixtures_read
+                 WHERE event IS NOT NULL
+                 GROUP BY event
+                 HAVING bool_and(finished)
+               ) completed
+             ) AS "lastCompletedGameweek",
              (SELECT max(round) FROM player_gameweek_stats_read) AS "lastLoadedRound"
     `);
 
-    if (lastFinishedGameweek === null || lastLoadedRound === null) {
+    if (lastCompletedGameweek === null || lastLoadedRound === null) {
       return null;
     }
-    return Math.min(lastFinishedGameweek, lastLoadedRound);
+    return Math.min(lastCompletedGameweek, lastLoadedRound);
   }
 
-  findPlayers(): Promise<PlayerSource[]> {
-    return this.dataSource.query(`
-      SELECT p.id, et.singular_name_short AS position, p.now_cost, p.total_points
+  findPlayers(gameweek: number): Promise<PlayerSource[]> {
+    return this.dataSource.query(
+      `
+      SELECT p.id,
+             et.singular_name_short AS position,
+             p.now_cost,
+             COALESCE(h.total_points, 0)::int AS total_points
       FROM players_read p
       JOIN element_types_read et ON et.id = p.element_type
-    `);
+      LEFT JOIN (
+        SELECT element, sum(total_points) AS total_points
+        FROM player_gameweek_stats_read
+        WHERE round <= $1
+        GROUP BY element
+      ) h ON h.element = p.id
+    `,
+      [gameweek],
+    );
   }
 
   async findHistoryUpTo(gameweek: number): Promise<Map<number, MatchRecord[]>> {
@@ -76,6 +95,7 @@ export class MetricsRepository {
              selected
       FROM player_gameweek_stats_read
       WHERE round <= $1
+      ORDER BY element, round, fixture
     `,
       [gameweek],
     );
