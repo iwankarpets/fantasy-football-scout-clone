@@ -6,9 +6,11 @@ import { SnapshotReadyHandler } from '../modules/sync/snapshot-ready.handler';
 import { AnalyticsEventsConsumer } from './consumers/analytics-events.consumer';
 import { EventHandler } from './event-handler.service';
 import { ProcessedEventsRepository } from './processed-events.repository';
+import { FixturesModule } from '../modules/fixtures/fixtures.module';
+import { ReportsModule } from '../modules/report/reports.module';
 
 @Module({
-  imports: [SyncModule, MetricsModule],
+  imports: [SyncModule, MetricsModule, FixturesModule, ReportsModule],
   providers: [
     ProcessedEventsRepository,
     SnapshotReadyHandler,

@@ -73,7 +73,14 @@ export class RabbitService implements OnModuleInit, OnModuleDestroy {
         await assertTopology(ch);
         await ch.prefetch(opts.prefetch ?? 1);
         await ch.consume(opts.queue, (msg) => void this.onMessage(ch, msg, opts));
+        this.logger.log(`Subscribed: queue=${opts.queue}, prefetch=${opts.prefetch ?? 1}`);
       },
+    });
+    wrapper.on('error', (err: unknown, info?: { name?: string }) => {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `[${opts.queue}] channel setup failed (${info?.name ?? 'unknown'}): ${message}`,
+      );
     });
     this.consumers.push(wrapper);
   }
@@ -82,7 +89,9 @@ export class RabbitService implements OnModuleInit, OnModuleDestroy {
     if (!msg) {
       return; // consumer canceled by the broker
     }
-
+    this.logger.debug(
+      `[${opts.queue}] received ${msg.fields.routingKey} ${msg.properties.messageId}`,
+    );
     let raw: unknown;
     try {
       raw = JSON.parse(msg.content.toString('utf8'));
