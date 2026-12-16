@@ -54,7 +54,7 @@ export class ReportsRepository {
 
   findTargetGameweek(): Promise<number | null> {
     return this.queryGameweek(
-      'SELECT MIN(id) AS "gameweek" FROM gameweeks_read WHERE finished IS NOT TRUE',
+      'SELECT MIN(event) AS "gameweek" FROM fixtures_read WHERE event IS NOT NULL AND finished IS NOT TRUE AND finished_provisional IS NOT TRUE',
     );
   }
 

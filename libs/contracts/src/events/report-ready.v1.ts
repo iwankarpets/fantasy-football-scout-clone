@@ -8,6 +8,6 @@ export const ReportReadyV1 = defineEvent(
   1,
   z.object({
     gameweek_number: z.number().int().positive(),
-    report_id: z.number().int().positive(),
+    report_id: z.string().uuid(),
   }),
 );

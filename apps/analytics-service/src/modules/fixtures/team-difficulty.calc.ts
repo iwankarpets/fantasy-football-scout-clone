@@ -16,12 +16,9 @@ const getDifficultyForTeam = (fixture: UpcomingFixture, teamId: number): number 
 const isTeamPlaying = (fixture: UpcomingFixture, teamId: number): boolean =>
   fixture.team_h === teamId || fixture.team_a === teamId;
 
-function findFirstUnfinishedGameweekId(gameweeks: readonly GameweekLite[]): number | null {
-  const unfinishedIds = gameweeks
-    .filter((gameweek) => gameweek.finished !== true)
-    .map((gameweek) => gameweek.id);
-
-  return unfinishedIds.length > 0 ? Math.min(...unfinishedIds) : null;
+function findFirstUnfinishedGameweekId(fixtures: readonly FixtureLite[]): number | null {
+  const events = fixtures.filter(isUpcomingFixture).map((f) => f.event);
+  return events.length > 0 ? Math.min(...events) : null;
 }
 
 function getWindowGameweekIds(
@@ -82,7 +79,7 @@ export function computeTeamDifficulty(input: {
   const { teamIds, gameweeks, fixtures } = input;
   const horizons = input.horizons ?? DIFFICULTY_HORIZONS;
 
-  const startGameweekId = findFirstUnfinishedGameweekId(gameweeks);
+  const startGameweekId = findFirstUnfinishedGameweekId(fixtures);
   if (startGameweekId === null) {
     return [];
   }

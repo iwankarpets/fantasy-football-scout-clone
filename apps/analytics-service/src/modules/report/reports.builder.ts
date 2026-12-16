@@ -13,12 +13,23 @@ export const HARDEST_FIXTURES_COUNT = 3;
 const REPORT_POSITIONS: readonly ReportPosition[] = ['GKP', 'DEF', 'MID', 'FWD'];
 const CAPTAIN_POSITIONS: readonly ReportPosition[] = ['MID', 'FWD'];
 const AVAILABLE_STATUS = 'a';
-const PROBLEM_STATUSES: readonly string[] = ['d', 'i', 's'];
+const PROBLEM_STATUSES: readonly string[] = ['d', 'i', 's', 'u'];
+const NEUTRAL_DIFFICULTY = 3;
+const DIFFICULTY_STEP = 0.15;
 
 type RatedTeam = ReportTeamFixture & { difficulty: number };
 
 const compareByScoreDesc = (first: ReportPlayer, second: ReportPlayer): number =>
   (second.score ?? 0) - (first.score ?? 0) || first.id - second.id;
+
+const captainRating = (player: ReportPlayer): number => {
+  const difficulty = player.next_difficulty ?? NEUTRAL_DIFFICULTY;
+  const fixtureFactor = 1 + (NEUTRAL_DIFFICULTY - difficulty) * DIFFICULTY_STEP;
+  return (player.form_5 ?? 0) * fixtureFactor * player.next_matches;
+};
+
+const compareByCaptainRatingDesc = (first: ReportPlayer, second: ReportPlayer): number =>
+  captainRating(second) - captainRating(first) || compareByScoreDesc(first, second);
 
 const compareByOwnershipDesc = (first: ReportPlayer, second: ReportPlayer): number =>
   (second.ownership_pct ?? 0) - (first.ownership_pct ?? 0) || first.id - second.id;
@@ -99,7 +110,7 @@ export function buildReport(input: {
     picks: buildPicksByPosition(eligiblePlayers),
     captains: topPlayers(
       eligiblePlayers.filter((player) => CAPTAIN_POSITIONS.includes(player.position)),
-      compareByScoreDesc,
+      compareByCaptainRatingDesc,
       CAPTAIN_COUNT,
     ),
     differentials: topPlayers(

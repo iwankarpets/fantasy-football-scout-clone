@@ -8,6 +8,7 @@ import { ReportsRepository } from './reports.repository';
 import { ReportPayload, ReportPlayer, ReportTeamFixture, StoredReport } from './reports.types';
 
 const REPORT_DIFFICULTY_HORIZON = 3;
+const REPORT_TTL_MS = 15 * 60 * 1000;
 
 type TeamDifficulty = Awaited<ReturnType<TeamDifficultyService['listLatest']>>[number];
 
@@ -26,6 +27,9 @@ const toReportTeam = (team: TeamDifficulty): ReportTeamFixture => ({
 
 const hasAnyScore = (players: readonly ReportPlayer[]): boolean =>
   players.some((player) => player.score !== null);
+
+const isFresh = (report: StoredReport): boolean =>
+  Date.now() - new Date(report.generated_at).getTime() < REPORT_TTL_MS;
 
 const reportReadyDedupKey = (gameweek: number): string => `report.ready:${gameweek}`;
 
@@ -47,10 +51,9 @@ export class ReportsService {
 
   async generateAndAnnounce(manager: EntityManager, correlationId?: string): Promise<StoredReport> {
     const { gameweek, report } = await this.buildAndStore(manager);
-
     await this.outbox.add(
       ReportReadyV1,
-      { gameweek_number: gameweek, report_id: Number(report.id) },
+      { gameweek_number: gameweek, report_id: report.id },
       manager,
       { correlationId, dedupKey: reportReadyDedupKey(gameweek) },
     );
@@ -64,7 +67,7 @@ export class ReportsService {
 
     if (targetGameweek !== null) {
       const existingReport = await this.repository.findByGameweek(targetGameweek);
-      return existingReport ?? this.generate();
+      return existingReport && isFresh(existingReport) ? existingReport : this.generate();
     }
 
     const latestStoredReport = await this.repository.findLatestStored();

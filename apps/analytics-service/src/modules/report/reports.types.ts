@@ -39,7 +39,7 @@ export interface ReportPayload {
 }
 
 export interface StoredReport {
-  id: number | string;
+  id: string;
   gameweek_number: number;
   generated_at: Date;
   status: string;
