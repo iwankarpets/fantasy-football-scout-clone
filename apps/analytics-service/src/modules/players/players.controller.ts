@@ -5,6 +5,7 @@ import { PlayerSearchItemDto } from './dto/player-search-item.dto';
 import { PlayerSearchQueryDto } from './dto/player-search-query.dto';
 import { PlayerTopQueryDto } from './dto/player-top-query.dto';
 import { PlayerTopResponseDto } from './top-metrics';
+import { PlayersByIdsQueryDto } from './dto/players-by-ids-query.dto';
 import { PlayersService } from './players.service';
 
 @ApiTags('players')
@@ -29,5 +30,11 @@ export class PlayersController {
   @ApiOperation({ summary: 'Top players by metric and position' })
   top(@Query() query: PlayerTopQueryDto): Promise<PlayerTopResponseDto> {
     return this.service.top(query.metric, query.position, query.limit, query.gameweek);
+  }
+
+  @Get('by-ids')
+  @ApiOperation({ summary: 'Players by ids, in the requested order' })
+  byIds(@Query() query: PlayersByIdsQueryDto): Promise<PlayerSearchItemDto[]> {
+    return this.service.getPlayersByIds(query.ids);
   }
 }

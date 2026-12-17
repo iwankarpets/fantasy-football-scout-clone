@@ -9,6 +9,21 @@ export const DIFFERENTIAL_MIN_SCORE = 60;
 export const AVOID_MIN_OWNERSHIP_PCT = 5;
 export const EASIEST_FIXTURES_COUNT = 5;
 export const HARDEST_FIXTURES_COUNT = 3;
+const MIN_TIER_SCORE = 60;
+
+export const PICKS_BY_POSITION: Record<ReportPosition, number> = {
+  GKP: 3,
+  DEF: 5,
+  MID: 5,
+  FWD: 4,
+};
+
+export const PRICE_TIERS: Record<ReportPosition, readonly number[]> = {
+  GKP: [50],
+  DEF: [50, 60],
+  MID: [65, 90],
+  FWD: [65, 90],
+};
 
 const REPORT_POSITIONS: readonly ReportPosition[] = ['GKP', 'DEF', 'MID', 'FWD'];
 const CAPTAIN_POSITIONS: readonly ReportPosition[] = ['MID', 'FWD'];
@@ -57,15 +72,50 @@ const topPlayers = (
   count: number,
 ): ReportPlayer[] => [...players].sort(compare).slice(0, count);
 
+const tierOf = (player: ReportPlayer): number =>
+  PRICE_TIERS[player.position].filter((limit) => player.now_cost >= limit).length;
+
+function pickWithTiers(
+  candidates: readonly ReportPlayer[],
+  position: ReportPosition,
+): ReportPlayer[] {
+  const limit = PICKS_BY_POSITION[position];
+  const sorted = [...candidates].sort(compareByScoreDesc);
+  const chosen = new Map<number, ReportPlayer>();
+
+  // 1. Лучший из каждой ценовой корзины (корзины идут от дешёвой к дорогой)
+  const tiers = [...new Set(sorted.map(tierOf))].sort((a, b) => a - b);
+  for (const tier of tiers) {
+    if (chosen.size >= limit) {
+      break;
+    }
+    const best = sorted.find(
+      (player) => tierOf(player) === tier && (player.score ?? 0) >= MIN_TIER_SCORE,
+    );
+    if (best) {
+      chosen.set(best.id, best);
+    }
+  }
+
+  // 2. Остальные места по общему рейтингу
+  for (const player of sorted) {
+    if (chosen.size >= limit) {
+      break;
+    }
+    chosen.set(player.id, player);
+  }
+
+  return [...chosen.values()].sort(compareByScoreDesc);
+}
+
 function buildPicksByPosition(
   eligiblePlayers: readonly ReportPlayer[],
 ): Record<ReportPosition, ReportPlayer[]> {
   const picks = {} as Record<ReportPosition, ReportPlayer[]>;
   for (const position of REPORT_POSITIONS) {
-    picks[position] = topPlayers(
+    picks[position] = pickWithTiers(
       eligiblePlayers.filter((player) => player.position === position),
-      compareByScoreDesc,
-      PICKS_PER_POSITION,
+      position,
     );
   }
   return picks;
@@ -102,6 +152,12 @@ export function buildReport(input: {
   teams: readonly ReportTeamFixture[];
 }): ReportPayload {
   const eligiblePlayers = input.players.filter(isEligiblePick);
+  const picks = buildPicksByPosition(eligiblePlayers);
+  const pickedIds = new Set(
+    Object.values(picks)
+      .flat()
+      .map((p) => p.id),
+  );
 
   return {
     version: 1,
@@ -114,7 +170,7 @@ export function buildReport(input: {
       CAPTAIN_COUNT,
     ),
     differentials: topPlayers(
-      eligiblePlayers.filter(isDifferential),
+      eligiblePlayers.filter((p) => isDifferential(p) && !pickedIds.has(p.id)),
       compareByScoreDesc,
       DIFFERENTIAL_COUNT,
     ),

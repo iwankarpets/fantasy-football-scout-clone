@@ -66,8 +66,12 @@ export class ReportsService {
     const targetGameweek = await this.repository.findTargetGameweek();
 
     if (targetGameweek !== null) {
-      const existingReport = await this.repository.findByGameweek(targetGameweek);
-      return existingReport && isFresh(existingReport) ? existingReport : this.generate();
+      const existing = await this.repository.findByGameweek(targetGameweek);
+      const metricsGw = await this.repository.findLatestMetricsGameweek();
+      if (existing && existing.payload.metrics_gameweek === metricsGw && isFresh(existing)) {
+        return existing;
+      }
+      return this.generate();
     }
 
     const latestStoredReport = await this.repository.findLatestStored();

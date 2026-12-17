@@ -12,6 +12,7 @@ const PLAYER_STATUS_TEXT: Record<string, string> = {
   d: 'doubtful',
   i: 'injured',
   s: 'suspended',
+  u: 'unavailable',
 };
 
 const PRICE_TENTHS_PER_MILLION = 10;
@@ -119,7 +120,7 @@ export function formatReport(storedReport: StoredReport): string {
   }
 
   messageLines.push(
-    `\n<b>Fixtures for the next ${FIXTURE_HORIZON_GAMEWEEKS} gameweeks</b> (1 easy, 5 hard)`,
+    `\n<b>Fixtures for the next ${FIXTURE_HORIZON_GAMEWEEKS} gameweeks</b> (1 = easy, 5 = hard)`,
   );
   messageLines.push(`Easiest: ${formatTeamFixtures(report.fixtures.easiest)}`);
   messageLines.push(`Hardest: ${formatTeamFixtures(report.fixtures.hardest)}`);
@@ -130,9 +131,15 @@ export function formatReport(storedReport: StoredReport): string {
     messageLines.push(`Blank gameweek: ${escapeHtml(report.fixtures.blanks.join(', '))}`);
   }
 
-  messageLines.push(
-    `\n${DOUBLE_GAMEWEEK_MARK.trim()} double gameweek. ` +
-      'Statuses and news change: check your watchlist before the deadline.',
-  );
-  return messageLines.join('\n');
+  const shownPlayers = [
+    ...POSITION_ORDER.flatMap((position) => report.picks[position] ?? []),
+    ...report.captains,
+    ...report.differentials,
+  ];
+  if (shownPlayers.some((player) => player.next_matches > 1)) {
+    messageLines.push(`\n${DOUBLE_GAMEWEEK_MARK.trim()} = double gameweek`);
+  }
+  messageLines.push('\nStatuses and news change: check your watchlist before the deadline.');
+  const text = messageLines.join('\n');
+  return text.length > 4000 ? text.slice(0, 3990) + '\n…' : text;
 }

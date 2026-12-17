@@ -42,4 +42,8 @@ export class PlayersService {
     const items = await this.playerRepository.top(metric, position, limit, resolvedGameweek);
     return { ...response, items };
   }
+
+  getPlayersByIds(ids: number[]): Promise<PlayerSearchItemDto[]> {
+    return this.playerRepository.findByIds(ids);
+  }
 }

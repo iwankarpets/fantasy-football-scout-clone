@@ -71,4 +71,19 @@ export class PlayersRepository {
       [gameweek, position ?? null, limit, MIN_TOP_RELIABILITY],
     );
   }
+
+  findByIds(ids: number[]): Promise<PlayerSearchItemDto[]> {
+    return this.dataSource.query(
+      `SELECT p.id, p.web_name, p.first_name, p.second_name,
+              p.team AS team_id, t.short_name AS team_short_name,
+              et.singular_name_short AS position,
+              p.now_cost, p.status
+         FROM players_read p
+         JOIN teams_read t ON t.id = p.team
+         JOIN element_types_read et ON et.id = p.element_type
+        WHERE p.id = ANY($1::int[])
+        ORDER BY array_position($1::int[], p.id)`,
+      [ids],
+    );
+  }
 }
