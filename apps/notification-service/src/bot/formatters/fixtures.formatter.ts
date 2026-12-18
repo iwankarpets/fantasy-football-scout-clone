@@ -1,53 +1,67 @@
 import { TeamDifficultyItem } from '../../clients/analytics-api/analytics-api.types';
 import { escapeHtml } from './text';
 
-const TEAM_COLUMN_WIDTH = 3;
-const DIFFICULTY_COLUMN_WIDTH = 5;
-const MATCHES_COLUMN_WIDTH = 4;
+const TEAM_WIDTH = 3;
+const DIFFICULTY_WIDTH = 4;
+const CELL_WIDTH = 4; // 'WHU', 'whu', 'whu*'
 
 const EMPTY_CELL = '-';
-const DOUBLE_GAMEWEEK_FLAG = 'DGW';
-const BLANK_GAMEWEEK_FLAG = 'BGW';
-
-const TABLE_HEADER_LABELS = {
-  team: 'Tm',
-  difficulty: 'Diff',
-  matches: 'Mtch',
-} as const;
+const DOUBLE_MARK = '*';
 
 const NO_DATA_MESSAGE = 'No fixture data yet, please try again later.';
 const LEGEND =
-  'Difficulty: 1 easy, 5 hard. Easiest fixtures first. ' +
-  `${DOUBLE_GAMEWEEK_FLAG} double gameweek, ${BLANK_GAMEWEEK_FLAG} a gameweek without a match.`;
+  'CAPS = home, lower = away, * = double gameweek (see below), - = no match. ' +
+  'Difficulty: 1 easy, 5 hard. Easiest fixtures first.';
+
+type OpponentCell = TeamDifficultyItem['opponents'][number]['fixtures'];
 
 function formatDifficulty(difficulty: number | null): string {
   return difficulty === null ? EMPTY_CELL : difficulty.toFixed(2);
 }
 
-function formatGameweekFlags(teamItem: TeamDifficultyItem): string {
-  const flags = [
-    teamItem.has_double ? DOUBLE_GAMEWEEK_FLAG : '',
-    teamItem.has_blank ? BLANK_GAMEWEEK_FLAG : '',
-  ];
-  return flags.filter(Boolean).join(' ');
+function formatCell(fixtures: OpponentCell): string {
+  if (fixtures.length === 0) {
+    return EMPTY_CELL.padEnd(CELL_WIDTH);
+  }
+  const { opp, home } = fixtures[0];
+  const text = home ? opp.toUpperCase() : opp.toLowerCase();
+  return (fixtures.length > 1 ? text + DOUBLE_MARK : text).padEnd(CELL_WIDTH);
 }
 
-function formatTableHeader(): string {
+function getGameweeks(teamItems: TeamDifficultyItem[]): number[] {
+  return (teamItems[0].opponents ?? []).map((entry) => entry.gw);
+}
+
+function formatTableHeader(gameweeks: number[]): string {
   return [
-    TABLE_HEADER_LABELS.team.padEnd(TEAM_COLUMN_WIDTH),
-    TABLE_HEADER_LABELS.difficulty.padStart(DIFFICULTY_COLUMN_WIDTH),
-    TABLE_HEADER_LABELS.matches.padStart(MATCHES_COLUMN_WIDTH),
-  ].join(' ');
+    'Tm'.padEnd(TEAM_WIDTH),
+    'Diff'.padStart(DIFFICULTY_WIDTH),
+    ...gameweeks.map((gw) => `GW${gw}`.padEnd(CELL_WIDTH)),
+  ]
+    .join(' ')
+    .trimEnd();
 }
 
 function formatTableRow(teamItem: TeamDifficultyItem): string {
-  const cells = [
-    teamItem.team_short_name.padEnd(TEAM_COLUMN_WIDTH),
-    formatDifficulty(teamItem.difficulty).padStart(DIFFICULTY_COLUMN_WIDTH),
-    String(teamItem.matches_count).padStart(MATCHES_COLUMN_WIDTH),
-    formatGameweekFlags(teamItem),
-  ];
-  return cells.join(' ').trimEnd();
+  return [
+    teamItem.team_short_name.padEnd(TEAM_WIDTH),
+    formatDifficulty(teamItem.difficulty).padStart(DIFFICULTY_WIDTH),
+    ...(teamItem.opponents ?? []).map((entry) => formatCell(entry.fixtures)),
+  ]
+    .join(' ')
+    .trimEnd();
+}
+
+function formatDoubleGameweeks(teamItems: TeamDifficultyItem[]): string {
+  const lines = teamItems
+    .filter((item) => item.has_double)
+    .map((item) => {
+      const gameweeks = item.opponents
+        .filter((entry) => entry.fixtures.length > 1)
+        .map((entry) => `GW${entry.gw} (${entry.fixtures.map((f) => f.opp).join(', ')})`);
+      return `${item.team_short_name}: ${gameweeks.join('; ')}`;
+    });
+  return lines.length > 0 ? `\nDGW: ${lines.join(' | ')}` : '';
 }
 
 export function formatFixtures(teamItems: TeamDifficultyItem[]): string {
@@ -56,12 +70,12 @@ export function formatFixtures(teamItems: TeamDifficultyItem[]): string {
   }
 
   const { horizon, as_of_gameweek: asOfGameweek } = teamItems[0];
-  const tableRows = [formatTableHeader(), ...teamItems.map(formatTableRow)];
+  const tableRows = [formatTableHeader(getGameweeks(teamItems)), ...teamItems.map(formatTableRow)];
   const title = `Fixture difficulty for the next ${horizon} gameweeks, starting from gameweek ${asOfGameweek}`;
 
   return (
     `<b>${escapeHtml(title)}</b>\n` +
     `<pre>${escapeHtml(tableRows.join('\n'))}</pre>\n` +
-    escapeHtml(LEGEND)
+    escapeHtml(LEGEND + formatDoubleGameweeks(teamItems))
   );
 }

@@ -3,6 +3,11 @@ export interface GameweekLite {
   finished: boolean | null;
 }
 
+export interface GameweekOpponents {
+  gw: number;
+  fixtures: { opp: string; home: boolean }[];
+}
+
 export interface FixtureLite {
   event: number | null;
   team_h: number;
@@ -21,6 +26,7 @@ export interface TeamDifficultyRow {
   matches_count: number;
   has_double: boolean;
   has_blank: boolean;
+  opponents: GameweekOpponents[];
 }
 
 export interface TeamDifficultyItemDto {
@@ -32,12 +38,14 @@ export interface TeamDifficultyItemDto {
   matches_count: number;
   has_double: boolean;
   has_blank: boolean;
+  opponents: GameweekOpponents[];
 }
 
 export interface TeamDifficultyCalculationInput {
   teamIds: number[];
   gameweeks: GameweekLite[];
   fixtures: FixtureLite[];
+  teamShortNames: ReadonlyMap<number, string>;
 }
 
 export interface TeamDifficultyRecalculationSummary {

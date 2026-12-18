@@ -48,6 +48,11 @@ export interface PlayerTopItem {
   position_rank: number | null;
 }
 
+export interface GameweekOpponents {
+  gw: number;
+  fixtures: { opp: string; home: boolean }[];
+}
+
 export interface PlayerTopResponse {
   gameweek: number | null;
   metric: TopMetric;
@@ -64,6 +69,7 @@ export interface TeamDifficultyItem {
   matches_count: number;
   has_double: boolean;
   has_blank: boolean;
+  opponents: GameweekOpponents[];
 }
 
 export interface CompareMetrics {

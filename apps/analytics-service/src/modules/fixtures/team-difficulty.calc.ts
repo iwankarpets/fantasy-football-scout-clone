@@ -1,23 +1,31 @@
-import { FixtureLite, GameweekLite, TeamDifficultyRow } from './team-difficulty.interfaces';
+import {
+  FixtureLite,
+  GameweekLite,
+  GameweekOpponents,
+  TeamDifficultyRow,
+} from './team-difficulty.interfaces';
 
 export const DIFFICULTY_HORIZONS = [3, 5] as const;
 
-/** Несыгранный матч с известным туром. */
-type UpcomingFixture = FixtureLite & { event: number };
+type ScheduledFixture = FixtureLite & { event: number };
 
 const roundToTwoDecimals = (value: number): number => Math.round(value * 100) / 100;
 
-const isUpcomingFixture = (fixture: FixtureLite): fixture is UpcomingFixture =>
-  fixture.event !== null && fixture.finished !== true && fixture.finished_provisional !== true;
+const isScheduled = (f: FixtureLite): f is ScheduledFixture => f.event !== null;
+const isUnplayed = (f: FixtureLite): boolean =>
+  f.finished !== true && f.finished_provisional !== true;
 
-const getDifficultyForTeam = (fixture: UpcomingFixture, teamId: number): number | null =>
-  fixture.team_h === teamId ? fixture.team_h_difficulty : fixture.team_a_difficulty;
+const getDifficultyForTeam = (f: ScheduledFixture, teamId: number): number | null =>
+  f.team_h === teamId ? f.team_h_difficulty : f.team_a_difficulty;
 
-const isTeamPlaying = (fixture: UpcomingFixture, teamId: number): boolean =>
-  fixture.team_h === teamId || fixture.team_a === teamId;
+const isTeamPlaying = (f: ScheduledFixture, teamId: number): boolean =>
+  f.team_h === teamId || f.team_a === teamId;
 
 function findFirstUnfinishedGameweekId(fixtures: readonly FixtureLite[]): number | null {
-  const events = fixtures.filter(isUpcomingFixture).map((f) => f.event);
+  const events = fixtures
+    .filter(isScheduled)
+    .filter(isUnplayed)
+    .map((f) => f.event);
   return events.length > 0 ? Math.min(...events) : null;
 }
 
@@ -27,7 +35,7 @@ function getWindowGameweekIds(
   horizon: number,
 ): number[] {
   return gameweeks
-    .map((gameweek) => gameweek.id)
+    .map((gw) => gw.id)
     .filter((id) => id >= startGameweekId && id < startGameweekId + horizon);
 }
 
@@ -36,47 +44,62 @@ function buildTeamDifficultyRow(params: {
   startGameweekId: number;
   horizon: number;
   windowGameweekIds: readonly number[];
-  upcomingFixtures: readonly UpcomingFixture[];
+  scheduledFixtures: readonly ScheduledFixture[];
+  teamShortNames: ReadonlyMap<number, string>;
 }): TeamDifficultyRow {
-  const { teamId, startGameweekId, horizon, windowGameweekIds, upcomingFixtures } = params;
+  const { teamId, startGameweekId, horizon, windowGameweekIds, scheduledFixtures, teamShortNames } =
+    params;
 
-  const windowGameweekSet = new Set(windowGameweekIds);
-  const teamFixtures = upcomingFixtures.filter(
-    (fixture) => windowGameweekSet.has(fixture.event) && isTeamPlaying(fixture, teamId),
+  const windowSet = new Set(windowGameweekIds);
+
+  const windowFixtures = scheduledFixtures.filter(
+    (f) => windowSet.has(f.event) && isTeamPlaying(f, teamId),
   );
 
-  const matchesByGameweek = new Map<number, number>(
-    windowGameweekIds.map((gameweekId) => [gameweekId, 0]),
-  );
-  for (const fixture of teamFixtures) {
-    matchesByGameweek.set(fixture.event, (matchesByGameweek.get(fixture.event) ?? 0) + 1);
+  const matchesByGameweek = new Map<number, number>(windowGameweekIds.map((id) => [id, 0]));
+  for (const f of windowFixtures) {
+    matchesByGameweek.set(f.event, (matchesByGameweek.get(f.event) ?? 0) + 1);
   }
 
-  const ratings = teamFixtures
-    .map((fixture) => getDifficultyForTeam(fixture, teamId))
-    .filter((rating): rating is number => rating !== null);
-  const ratingsTotal = ratings.reduce((total, rating) => total + rating, 0);
+  const ratings = windowFixtures
+    .filter(isUnplayed)
+    .map((f) => getDifficultyForTeam(f, teamId))
+    .filter((r): r is number => r !== null);
+  const ratingsTotal = ratings.reduce((sum, r) => sum + r, 0);
 
-  const matchesPerGameweek = [...matchesByGameweek.values()];
+  const opponents: GameweekOpponents[] = windowGameweekIds.map((gw) => ({
+    gw,
+    fixtures: windowFixtures
+      .filter((f) => f.event === gw)
+      .map((f) => {
+        const isHome = f.team_h === teamId;
+        const oppId = isHome ? f.team_a : f.team_h;
+        return { opp: teamShortNames.get(oppId) ?? '???', home: isHome };
+      }),
+  }));
+
+  const perGw = [...matchesByGameweek.values()];
 
   return {
     team_id: teamId,
     as_of_gameweek: startGameweekId,
     horizon,
     difficulty: ratings.length > 0 ? roundToTwoDecimals(ratingsTotal / ratings.length) : null,
-    matches_count: teamFixtures.length,
-    has_double: matchesPerGameweek.some((count) => count > 1),
-    has_blank: matchesPerGameweek.some((count) => count === 0),
+    matches_count: windowFixtures.length,
+    has_double: perGw.some((c) => c > 1),
+    has_blank: perGw.some((c) => c === 0),
+    opponents,
   };
 }
 
 export function computeTeamDifficulty(input: {
   teamIds: readonly number[];
+  teamShortNames: ReadonlyMap<number, string>;
   gameweeks: readonly GameweekLite[];
   fixtures: readonly FixtureLite[];
   horizons?: readonly number[];
 }): TeamDifficultyRow[] {
-  const { teamIds, gameweeks, fixtures } = input;
+  const { teamIds, teamShortNames, gameweeks, fixtures } = input;
   const horizons = input.horizons ?? DIFFICULTY_HORIZONS;
 
   const startGameweekId = findFirstUnfinishedGameweekId(fixtures);
@@ -84,18 +107,18 @@ export function computeTeamDifficulty(input: {
     return [];
   }
 
-  const upcomingFixtures = fixtures.filter(isUpcomingFixture);
+  const scheduledFixtures = fixtures.filter(isScheduled);
 
   return horizons.flatMap((horizon) => {
     const windowGameweekIds = getWindowGameweekIds(gameweeks, startGameweekId, horizon);
-
     return teamIds.map((teamId) =>
       buildTeamDifficultyRow({
         teamId,
         startGameweekId,
         horizon,
         windowGameweekIds,
-        upcomingFixtures,
+        scheduledFixtures,
+        teamShortNames,
       }),
     );
   });

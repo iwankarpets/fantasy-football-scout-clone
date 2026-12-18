@@ -1,6 +1,6 @@
 // dto/team-difficulty.dto.ts
 import { ApiProperty } from '@nestjs/swagger';
-import { TeamDifficultyRow } from '../team-difficulty.interfaces';
+import { GameweekOpponents, TeamDifficultyRow } from '../team-difficulty.interfaces';
 
 export class TeamDifficultyDto implements TeamDifficultyRow {
   @ApiProperty() team_id!: number;
@@ -25,4 +25,10 @@ export class TeamDifficultyDto implements TeamDifficultyRow {
 
   @ApiProperty({ description: 'At least one gameweek in the window has no matches' })
   has_blank!: boolean;
+
+  @ApiProperty({
+    description: 'Opponents per gameweek: empty fixtures array = BGW, two items = DGW',
+    example: [{ gw: 16, fixtures: [{ opp: 'BOU', home: false }] }],
+  })
+  opponents!: GameweekOpponents[];
 }

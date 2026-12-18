@@ -4,6 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { formatNotification, toNotificationEvent } from './message-formatter';
 import { TelegramSender } from './telegram-sender';
 import { ReportMessageBuilder } from './report-message.builder';
+import { AnalyticsApiClient } from '../../clients/analytics-api/analytics-api.client';
 
 const POLL_INTERVAL_MS = 2000;
 const BATCH_SIZE = 20;
@@ -38,11 +39,13 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly logger = new Logger(DeliveryService.name);
   private pollTimer?: NodeJS.Timeout;
   private isStopped = false;
+  private readonly playerNames = new Map<number, string>();
 
   constructor(
     private readonly dataSource: DataSource,
     private readonly telegramSender: TelegramSender,
     private readonly reportMessageBuilder: ReportMessageBuilder,
+    private readonly analyticsApi: AnalyticsApiClient,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -120,7 +123,8 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
       this.logger.warn(`Unknown notification type "${queuedRow.type}" (id ${queuedRow.id})`);
       return { text: FALLBACK_NOTIFICATION_TEXT };
     }
-    return { text: formatNotification(notificationEvent, queuedRow.timezone) };
+    const text = formatNotification(notificationEvent, queuedRow.timezone);
+    return { text: await this.withPlayerName(text, Number(queuedRow.payload.player_id)) };
   }
 
   private async handleDeliveryError(
@@ -156,5 +160,21 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
         [queuedRow.id, attemptsMade, error.message],
       );
     }
+  }
+
+  private async withPlayerName(text: string, playerId: number): Promise<string> {
+    let name = this.playerNames.get(playerId);
+    if (!name) {
+      try {
+        const [player] = await this.analyticsApi.playersByIds([playerId]);
+        name = player?.web_name;
+        if (name) {
+          this.playerNames.set(playerId, name);
+        }
+      } catch (error) {
+        this.logger.warn(`Player name unavailable: ${(error as Error).message}`);
+      }
+    }
+    return name ? text.replace(`Player #${playerId}`, name) : text;
   }
 }
