@@ -42,9 +42,12 @@ export interface PlayerTopItem {
   position: string;
   now_cost: number;
   status: string;
+  chance_next_round: number | null;
   as_of_gameweek: number;
   value: number;
   score: number | null;
+  form_5: number | null;
+  xgi_per90_5: number | null;
   position_rank: number | null;
 }
 

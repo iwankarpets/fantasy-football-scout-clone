@@ -53,9 +53,13 @@ export class PlayersRepository {
             p.team AS team_id, t.short_name AS team_short_name,
             et.singular_name_short AS position,
             p.now_cost, p.status,
+            p.chance_of_playing_next_round AS chance_next_round,
             m.as_of_gameweek,
             m.${metric}::float8 AS value,
             m.score::float8 AS score,
+            m.form_5::float8 AS form_5,
+            m.xgi_per90_5::float8 AS xgi_per90_5,
+            m.minutes_reliability::float8 AS minutes_reliability,
             m.position_rank
        FROM player_metrics m
        JOIN players_read p ON p.id = m.player_id

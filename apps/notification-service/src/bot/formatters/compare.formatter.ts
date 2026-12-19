@@ -23,10 +23,10 @@ const ROW_LABELS = {
   minutesReliability: 'Mins%',
   pointsPerMillion: 'Pts/m',
   xgiPer90: 'xGI/90',
-  ownershipTrend: 'Own',
+  ownershipTrend: 'Own chg',
   difficulty3: 'Diff3',
   difficulty5: 'Diff5',
-  gameweekTypes3: 'GWs3',
+  gameweekTypes3: 'DGW/BGW',
 } as const;
 
 const STATUS_AVAILABLE = 'a';
@@ -34,6 +34,9 @@ const STATUS_DOUBTFUL = 'd';
 const STATUSES_NOT_PLAYING = ['i', 's', 'u'];
 
 type BetterDirection = 'high' | 'low';
+
+const isAvailable = (player: ComparePlayer): boolean =>
+  !STATUSES_NOT_PLAYING.includes(player.status);
 
 function formatTableRow(label: string, cells: string[]): string {
   const paddedCells = cells.map((cell) => cell.padEnd(PLAYER_COLUMN_WIDTH)).join('');
@@ -52,7 +55,11 @@ function findLeaderValue(values: number[], betterDirection?: BetterDirection): n
   return betterDirection === 'high' ? maxValue : minValue;
 }
 
-/** The row leader is marked with *; if all values are equal, nothing is marked. */
+/**
+ * The row leader is found among all players with a value and marked with *.
+ * A player who will not play is never marked, even if the value is the best.
+ * If all values are equal, nothing is marked.
+ */
 function formatNumericRow(
   label: string,
   players: ComparePlayer[],
@@ -64,11 +71,12 @@ function formatNumericRow(
   const presentValues = values.filter((value): value is number => value !== null);
   const leaderValue = findLeaderValue(presentValues, betterDirection);
 
-  const cells = values.map((value) => {
+  const cells = values.map((value, index) => {
     if (value === null) {
       return EMPTY_CELL;
     }
-    return formatValue(value) + (value === leaderValue ? LEADER_MARK : '');
+    const isLeader = value === leaderValue && isAvailable(players[index]);
+    return formatValue(value) + (isLeader ? LEADER_MARK : '');
   });
   return formatTableRow(label, cells);
 }
@@ -78,7 +86,7 @@ function formatStatus(status: string): string {
     return 'ok';
   }
   if (status === STATUS_DOUBTFUL) {
-    return '?';
+    return '!';
   }
   if (STATUSES_NOT_PLAYING.includes(status)) {
     return 'X';
@@ -204,16 +212,28 @@ export function formatCompare(comparison: CompareResponse): string {
       ? 'Player comparison'
       : `Player comparison, after gameweek ${comparison.gameweek}`;
 
+  // The legend mentions * only when at least one leader is actually marked
+  const hasLeaders = tableRows.some((row) => row.includes(LEADER_MARK));
   const notes = [
-    `${LEADER_MARK} leader in the row. Diff: 1 easy, 5 hard. Status: ? doubtful, X will not play.`,
+    (hasLeaders ? `${LEADER_MARK} leader in the row. ` : '') +
+      'Diff: 1 easy, 5 hard. Status: ! doubtful, X will not play.',
+    'Own chg: change in ownership. DGW/BGW: double or blank gameweek in the next 3.',
   ];
   if (comparison.mixed_positions) {
     notes.unshift(
       'Players from different positions: rely on the "Rank" row (rank within their own position).',
     );
   }
-  if (players.some((player) => player.metrics === null)) {
-    notes.push('Metrics are not calculated yet for some players.');
+
+  const notPlaying = players.filter((player) => !isAvailable(player));
+  const unrated = players.filter(
+    (player) => isAvailable(player) && (player.metrics === null || player.metrics.score === null),
+  );
+  if (notPlaying.length > 0) {
+    notes.push(`Not playing: ${notPlaying.map((p) => p.web_name).join(', ')}.`);
+  }
+  if (unrated.length > 0) {
+    notes.push(`Not rated (no recent minutes): ${unrated.map((p) => p.web_name).join(', ')}.`);
   }
 
   return (
