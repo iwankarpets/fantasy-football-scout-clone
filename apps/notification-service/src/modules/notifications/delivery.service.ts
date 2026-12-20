@@ -115,7 +115,11 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async buildMessage(queuedRow: QueuedNotificationRow): Promise<OutgoingMessage> {
     if (queuedRow.type === REPORT_NOTIFICATION_TYPE) {
-      return this.reportMessageBuilder.build();
+      const gameweek = Number(queuedRow.payload.gameweek_number);
+      if (!Number.isInteger(gameweek)) {
+        throw new Error(`Report notification ${queuedRow.id} has no gameweek_number`);
+      }
+      return this.reportMessageBuilder.build(gameweek);
     }
 
     const notificationEvent = toNotificationEvent(queuedRow.type, queuedRow.payload);
@@ -123,8 +127,12 @@ export class DeliveryService implements OnApplicationBootstrap, OnModuleDestroy 
       this.logger.warn(`Unknown notification type "${queuedRow.type}" (id ${queuedRow.id})`);
       return { text: FALLBACK_NOTIFICATION_TEXT };
     }
+
     const text = formatNotification(notificationEvent, queuedRow.timezone);
-    return { text: await this.withPlayerName(text, Number(queuedRow.payload.player_id)) };
+    const playerId = Number(queuedRow.payload.player_id);
+    return {
+      text: Number.isInteger(playerId) ? await this.withPlayerName(text, playerId) : text,
+    };
   }
 
   private async handleDeliveryError(

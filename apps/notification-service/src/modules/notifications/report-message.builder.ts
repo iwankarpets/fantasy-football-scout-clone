@@ -7,16 +7,17 @@ const PARSE_MODE = 'HTML';
 
 @Injectable()
 export class ReportMessageBuilder {
-  private cache?: { text: string; at: number };
+  private readonly cache = new Map<number, { text: string; at: number }>();
 
   constructor(private readonly analytics: AnalyticsApiClient) {}
 
-  async build(): Promise<{ text: string; parseMode: 'HTML' }> {
-    if (this.cache && Date.now() - this.cache.at < CACHE_TTL_MS) {
-      return { text: this.cache.text, parseMode: PARSE_MODE };
+  async build(gameweek: number): Promise<{ text: string; parseMode: 'HTML' }> {
+    const cached = this.cache.get(gameweek);
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+      return { text: cached.text, parseMode: PARSE_MODE };
     }
-    const text = formatReport(await this.analytics.latestReport());
-    this.cache = { text, at: Date.now() };
+    const text = formatReport(await this.analytics.reportByGameweek(gameweek));
+    this.cache.set(gameweek, { text, at: Date.now() });
     return { text, parseMode: PARSE_MODE };
   }
 }

@@ -43,7 +43,7 @@ export class EventHandler {
       }
       const correlationId = event.correlation_id; // TODO: проверь имя поля в конверте
       return this.inTransaction(event, async (manager) => {
-        await this.reports.generateAndAnnounce(manager, correlationId);
+        await this.reports.generateAndAnnounce(manager, correlationId, data.gameweek_number);
       });
     }
 

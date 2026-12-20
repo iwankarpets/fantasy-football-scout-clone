@@ -1,4 +1,4 @@
-import { Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { StoredReport } from './reports.types';
@@ -25,5 +25,14 @@ export class ReportsController {
   @ApiOperation({ summary: 'Regenerate the report for the upcoming gameweek' })
   generate(): Promise<StoredReport> {
     return this.reportsService.generate();
+  }
+
+  @Get('reports/:gameweek')
+  @ApiOperation({
+    summary: 'Stored report for a given gameweek',
+    description: 'Never generates anything. 404 if the report does not exist.',
+  })
+  byGameweek(@Param('gameweek', ParseIntPipe) gameweek: number): Promise<StoredReport> {
+    return this.reportsService.getByGameweek(gameweek);
   }
 }

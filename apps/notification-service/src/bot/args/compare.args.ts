@@ -3,9 +3,9 @@ export const MAX_PLAYERS = 4;
 export const MIN_NAME_LENGTH = 2;
 
 export const COMPARE_USAGE =
-  'Использование: /compare имя1 имя2 [имя3] [имя4]\n' +
-  'Если имя из двух слов, разделяй игроков запятой.\n' +
-  'Примеры: /compare салах сака палмер, /compare Bruno Fernandes, Saka';
+  'Usage: /compare name1 name2 [name3] [name4]\n' +
+  'If the name consists of two words, separate the players with a comma.\n' +
+  'Examples: /compare salah sake palmer, /compare Bruno Fernandes, Saka';
 
 export type ParsedCompareArgs = { ok: true; names: string[] } | { ok: false; problem: string };
 

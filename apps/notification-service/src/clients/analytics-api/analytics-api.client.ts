@@ -74,6 +74,10 @@ export class AnalyticsApiClient {
     return this.get('/reports/latest');
   }
 
+  reportByGameweek(gameweek: number): Promise<StoredReport> {
+    return this.get(`/reports/${gameweek}`);
+  }
+
   compare(playerIds: number[]): Promise<CompareResponse> {
     return this.post('/compare', { player_ids: playerIds });
   }

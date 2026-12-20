@@ -49,8 +49,12 @@ export class ReportsService {
     return report;
   }
 
-  async generateAndAnnounce(manager: EntityManager, correlationId?: string): Promise<StoredReport> {
-    const { gameweek, report } = await this.buildAndStore(manager);
+  async generateAndAnnounce(
+    manager: EntityManager,
+    correlationId?: string,
+    gameweekNumber?: number,
+  ): Promise<StoredReport> {
+    const { gameweek, report } = await this.buildAndStore(manager, gameweekNumber);
     await this.outbox.add(
       ReportReadyV1,
       { gameweek_number: gameweek, report_id: report.id },
@@ -59,6 +63,14 @@ export class ReportsService {
     );
 
     this.logger.log(`report generated and announced for gameweek ${gameweek}, id=${report.id}`);
+    return report;
+  }
+
+  async getByGameweek(gameweek: number): Promise<StoredReport> {
+    const report = await this.repository.findByGameweek(gameweek);
+    if (!report) {
+      throw new NotFoundException(`No report for gameweek ${gameweek}`);
+    }
     return report;
   }
 
@@ -83,14 +95,15 @@ export class ReportsService {
 
   private async buildAndStore(
     manager?: EntityManager,
+    gameweekNumber?: number,
   ): Promise<{ gameweek: number; report: StoredReport }> {
-    const { gameweek, payload } = await this.buildPayload();
+    const { gameweek, payload } = await this.buildPayload(gameweekNumber);
     const report = await this.repository.upsertReport(gameweek, payload, manager);
     return { gameweek, report };
   }
 
-  private async buildPayload(): Promise<BuiltReport> {
-    const gameweek = await this.repository.findTargetGameweek();
+  private async buildPayload(gameweekNumber?: number): Promise<BuiltReport> {
+    const gameweek = gameweekNumber ?? (await this.repository.findTargetGameweek());
     if (gameweek === null) {
       throw new NotFoundException('No upcoming gameweek');
     }
