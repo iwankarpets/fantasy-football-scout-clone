@@ -4,16 +4,30 @@ import { InternalApiKeyGuard } from '../../guards/internal-key.guard';
 import { PlayerSearchItemDto } from './dto/player-search-item.dto';
 import { PlayerSearchQueryDto } from './dto/player-search-query.dto';
 import { PlayerTopQueryDto } from './dto/player-top-query.dto';
-import { PlayerTopResponseDto } from './top-metrics';
+import { PlayerInjuryItemDto, PlayerTopResponseDto } from './top-metrics';
 import { PlayersByIdsQueryDto } from './dto/players-by-ids-query.dto';
 import { PlayersService } from './players.service';
+import { PlayerInjuriesQueryDto } from './dto/player-injuries-query.dto';
 
 @ApiTags('players')
 @ApiSecurity('internal-key')
 @Controller('players')
 @UseGuards(InternalApiKeyGuard)
 export class PlayersController {
-  constructor(private readonly service: PlayersService) {}
+  constructor(private readonly playersService: PlayersService) {}
+
+  @Get('injuries')
+  injuries(@Query() query: PlayerInjuriesQueryDto): Promise<PlayerInjuryItemDto[]> {
+    const idList = query.ids
+      .split(',')
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0);
+
+    return this.playersService.injuries(
+      idList,
+      query.min_ownership ? Number(query.min_ownership) : undefined,
+    );
+  }
 
   @Get('search')
   @ApiOperation({
@@ -23,18 +37,18 @@ export class PlayersController {
       '(Cyrillic is transliterated). Best matches first, ties broken by total points.',
   })
   search(@Query() query: PlayerSearchQueryDto): Promise<PlayerSearchItemDto[]> {
-    return this.service.search(query.q, query.limit);
+    return this.playersService.search(query.q, query.limit);
   }
 
   @Get('top')
   @ApiOperation({ summary: 'Top players by metric and position' })
   top(@Query() query: PlayerTopQueryDto): Promise<PlayerTopResponseDto> {
-    return this.service.top(query.metric, query.position, query.limit, query.gameweek);
+    return this.playersService.top(query.metric, query.position, query.limit, query.gameweek);
   }
 
   @Get('by-ids')
   @ApiOperation({ summary: 'Players by ids, in the requested order' })
   byIds(@Query() query: PlayersByIdsQueryDto): Promise<PlayerSearchItemDto[]> {
-    return this.service.getPlayersByIds(query.ids);
+    return this.playersService.getPlayersByIds(query.ids);
   }
 }

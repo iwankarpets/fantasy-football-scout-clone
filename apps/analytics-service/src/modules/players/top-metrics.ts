@@ -42,3 +42,16 @@ export interface PlayerTopResponseDto {
   position: Position | null;
   items: PlayerTopItemDto[];
 }
+
+export const INJURY_MIN_OWNERSHIP_DEFAULT = 15;
+
+export interface PlayerInjuryItemDto {
+  id: number;
+  web_name: string;
+  team_short_name: string;
+  status: string;
+  chance_next_round: number | null;
+  news: string | null;
+  ownership_pct: number;
+  watched: boolean;
+}

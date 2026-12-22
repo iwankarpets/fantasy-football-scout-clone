@@ -156,3 +156,13 @@ export interface StoredReport {
   status: string;
   payload: ReportPayload;
 }
+
+export interface PlayerInjuryItem {
+  id: number;
+  web_name: string;
+  team_short_name: string;
+  status: string;
+  chance_next_round: number | null;
+  news: string | null;
+  ownership_pct: number;
+}

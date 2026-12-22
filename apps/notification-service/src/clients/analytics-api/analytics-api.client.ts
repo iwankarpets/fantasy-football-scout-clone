@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   CompareResponse,
+  PlayerInjuryItem,
   PlayerSearchItem,
   PlayerTopResponse,
   StoredReport,
@@ -80,6 +81,13 @@ export class AnalyticsApiClient {
 
   compare(playerIds: number[]): Promise<CompareResponse> {
     return this.post('/compare', { player_ids: playerIds });
+  }
+
+  playerInjuries(playerIds: number[], minOwnership?: number): Promise<PlayerInjuryItem[]> {
+    return this.get('/players/injuries', {
+      ids: playerIds.join(','),
+      min_ownership: minOwnership,
+    });
   }
 
   private get<T>(path: string, queryParams: QueryParams = {}): Promise<T> {

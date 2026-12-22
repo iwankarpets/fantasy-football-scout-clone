@@ -18,6 +18,23 @@ export interface DeadlinePayload {
   deadline_at: string;
 }
 
+export interface InjuryLine {
+  web_name: string;
+  team_short_name: string;
+  status: string;
+  chance_next_round: number | null;
+  news: string | null;
+  watched: boolean;
+  ownership_pct: number;
+}
+
+export interface DeadlinePayload {
+  gameweek_number: number;
+  hours_left: number;
+  deadline_at: string;
+  injuries?: InjuryLine[];
+}
+
 export type NotificationEvent =
   | { type: 'player_status'; payload: PlayerStatusPayload }
   | { type: 'player_price'; payload: PlayerPricePayload }
@@ -37,6 +54,31 @@ const DEADLINE = 'deadline';
 const PLAYER_STATUS = 'player_status';
 const PLAYER_PRICE = 'player_price';
 
+const NEWS_MAX_LENGTH = 60;
+const OUT_STATUSES = ['i', 's', 'u'];
+
+const truncate = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+function formatInjuryLine(line: InjuryLine): string {
+  const mark = line.watched ? '★' : '•';
+  const state = OUT_STATUSES.includes(line.status)
+    ? 'out'
+    : line.chance_next_round === null
+      ? 'doubtful'
+      : `${line.chance_next_round}%`;
+  const news = line.news ? ` · ${truncate(line.news, NEWS_MAX_LENGTH)}` : '';
+  return `${mark} ${line.web_name} ${line.team_short_name} · ${state}${news}`;
+}
+
+function formatInjuriesBlock(lines: InjuryLine[] = []): string {
+  if (lines.length === 0) {
+    return '';
+  }
+  const legend = lines.some((line) => line.watched) ? '\n★ = in your watchlist' : '';
+  return `\n\nInjuries and doubts:\n${lines.map(formatInjuryLine).join('\n')}${legend}`;
+}
+
 export function toNotificationEvent(
   type: string,
   payload: Record<string, unknown>,
@@ -51,7 +93,8 @@ export function formatNotification(event: NotificationEvent, timezone = 'UTC'): 
   if (event.type === DEADLINE) {
     return (
       `⏰ ${event.payload.hours_left}h left until Gameweek ${event.payload.gameweek_number} deadline.\n` +
-      `Deadline: ${formatDeadline(event.payload.deadline_at, timezone)}`
+      `Deadline: ${formatDeadline(event.payload.deadline_at, timezone)}` +
+      formatInjuriesBlock(event.payload.injuries)
     );
   }
 

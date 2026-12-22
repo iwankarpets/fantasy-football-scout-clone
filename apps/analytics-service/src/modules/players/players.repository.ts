@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { PlayerSearchItemDto } from './dto/player-search-item.dto';
-import { PlayerTopItemDto, Position, TopMetric, MIN_TOP_RELIABILITY } from './top-metrics';
+import {
+  PlayerTopItemDto,
+  Position,
+  TopMetric,
+  MIN_TOP_RELIABILITY,
+  PlayerInjuryItemDto,
+} from './top-metrics';
 
 @Injectable()
 export class PlayersRepository {
@@ -88,6 +94,26 @@ export class PlayersRepository {
         WHERE p.id = ANY($1::int[])
         ORDER BY array_position($1::int[], p.id)`,
       [ids],
+    );
+  }
+
+  findInjuryNews(ids: number[], minOwnership: number): Promise<PlayerInjuryItemDto[]> {
+    return this.dataSource.query(
+      `SELECT p.id, p.web_name, t.short_name AS team_short_name,
+              p.status,
+              p.chance_of_playing_next_round AS chance_next_round,
+              p.news,
+              p.selected_by_percent::float8 AS ownership_pct,
+              (p.id = ANY($1::int[])) AS watched
+         FROM players_read p
+         JOIN teams_read t ON t.id = p.team
+        WHERE p.status <> 'a'
+          AND (
+            p.id = ANY($1::int[])
+            OR (p.status <> 'u' AND p.selected_by_percent::float8 >= $2)
+          )
+        ORDER BY ownership_pct DESC, p.id`,
+      [ids, minOwnership],
     );
   }
 }

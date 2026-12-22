@@ -2,7 +2,14 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PlayerSearchItemDto } from './dto/player-search-item.dto';
 import { PlayersRepository } from './players.repository';
 import { DEFAULT_SEARCH_LIMIT, MIN_QUERY_LENGTH } from './search-limits';
-import { DEFAULT_TOP_LIMIT, PlayerTopResponseDto, Position, TopMetric } from './top-metrics';
+import {
+  DEFAULT_TOP_LIMIT,
+  INJURY_MIN_OWNERSHIP_DEFAULT,
+  PlayerInjuryItemDto,
+  PlayerTopResponseDto,
+  Position,
+  TopMetric,
+} from './top-metrics';
 import { transliterate } from './transliterate';
 
 const DEFAULT_TOP_METRIC: TopMetric = 'score';
@@ -45,5 +52,12 @@ export class PlayersService {
 
   getPlayersByIds(ids: number[]): Promise<PlayerSearchItemDto[]> {
     return this.playerRepository.findByIds(ids);
+  }
+
+  injuries(
+    ids: number[],
+    minOwnership = INJURY_MIN_OWNERSHIP_DEFAULT,
+  ): Promise<PlayerInjuryItemDto[]> {
+    return this.playerRepository.findInjuryNews(ids, minOwnership);
   }
 }
