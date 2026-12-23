@@ -9,6 +9,9 @@ import { RateLimitService } from './rate-limit/rate-limit.service';
 const HELP_COMMAND_NAME = 'help';
 const HELP_COMMAND_DESCRIPTION = 'List of commands';
 const TELEGRAM_FORBIDDEN_ERROR_CODE = 403;
+const POLLING_MODE = 'polling';
+const WEBHOOK_MODE = 'webhook';
+type BotMode = typeof POLLING_MODE | typeof WEBHOOK_MODE;
 
 interface MenuCommand {
   command: string;
@@ -27,6 +30,9 @@ function getErrorStack(error: unknown): string | undefined {
 export class BotService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BotService.name);
   readonly bot: Bot;
+  private readonly mode: BotMode;
+  private readonly webhookUrl?: string;
+  private readonly webhookSecret?: string;
 
   constructor(
     configService: ConfigService,
@@ -34,6 +40,12 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     private readonly rateLimitService: RateLimitService,
   ) {
     this.bot = new Bot(configService.getOrThrow<string>('bot.token'));
+    this.mode =
+      configService.get<string>('BOT_MODE') === WEBHOOK_MODE ? WEBHOOK_MODE : POLLING_MODE;
+    if (this.mode === WEBHOOK_MODE) {
+      this.webhookUrl = configService.getOrThrow<string>('BOT_WEBHOOK_URL');
+      this.webhookSecret = configService.getOrThrow<string>('BOT_WEBHOOK_SECRET');
+    }
   }
 
   onModuleInit(): void {
@@ -42,10 +54,34 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     this.registerCommands();
     this.registerErrorHandler();
     this.startPolling();
+    void (this.mode === WEBHOOK_MODE ? this.startWebhook() : this.startPolling());
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.bot.stop();
+    if (this.mode === WEBHOOK_MODE) {
+      await this.bot.stop();
+    }
+  }
+
+  get isWebhookMode(): boolean {
+    return this.mode === WEBHOOK_MODE;
+  }
+
+  private async startWebhook(): Promise<void> {
+    try {
+      await this.bot.init();
+      await this.bot.api.setWebhook(this.webhookUrl!, {
+        secret_token: this.webhookSecret,
+        allowed_updates: ['message', 'callback_query'],
+      });
+      this.logger.log(`Webhook set: ${this.webhookUrl} (@${this.bot.botInfo.username})`);
+      void this.publishMenu();
+    } catch (error) {
+      this.logger.error(
+        `Could not set the webhook: ${getErrorMessage(error)}`,
+        getErrorStack(error),
+      );
+    }
   }
 
   private configureApiRetries(): void {

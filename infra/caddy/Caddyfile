@@ -1,0 +1,8 @@
+bot.example.com {
+    handle /telegram/webhook {
+        reverse_proxy notification-service:3003
+    }
+    handle {
+        respond 404
+    }
+}
