@@ -53,7 +53,6 @@ export class BotService implements OnModuleInit, OnModuleDestroy {
     this.registerMiddlewares();
     this.registerCommands();
     this.registerErrorHandler();
-    this.startPolling();
     void (this.mode === WEBHOOK_MODE ? this.startWebhook() : this.startPolling());
   }
 
