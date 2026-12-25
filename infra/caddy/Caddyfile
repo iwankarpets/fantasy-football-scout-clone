@@ -1,4 +1,4 @@
-bot.example.com {
+:80 {
     handle /telegram/webhook {
         reverse_proxy notification-service:3003
     }

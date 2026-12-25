@@ -1,0 +1,74 @@
+x-migrate: &migrate
+  restart: 'no'
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  migrate-ingestion:
+    <<: *migrate
+    build:
+      context: .
+      dockerfile: apps/ingestion-service/Dockerfile
+    env_file: apps/ingestion-service/.env
+    environment:
+      DB_HOST: postgres
+    entrypoint:
+      [
+        'node',
+        'node_modules/typeorm/cli.js',
+        'migration:run',
+        '-d',
+        'dist/apps/ingestion-service/src/database/data-source.js',
+      ]
+
+  migrate-user:
+    <<: *migrate
+    build:
+      context: .
+      dockerfile: apps/user-service/Dockerfile
+    env_file: apps/user-service/.env
+    environment:
+      DB_HOST: postgres
+    entrypoint:
+      [
+        'node',
+        'node_modules/typeorm/cli.js',
+        'migration:run',
+        '-d',
+        'dist/apps/user-service/src/database/data-source.js',
+      ]
+
+  migrate-analytics:
+    <<: *migrate
+    build:
+      context: .
+      dockerfile: apps/analytics-service/Dockerfile
+    env_file: apps/analytics-service/.env
+    environment:
+      DB_HOST: postgres
+    entrypoint:
+      [
+        'node',
+        'node_modules/typeorm/cli.js',
+        'migration:run',
+        '-d',
+        'dist/apps/analytics-service/src/database/data-source.js',
+      ]
+
+  migrate-notification:
+    <<: *migrate
+    build:
+      context: .
+      dockerfile: apps/notification-service/Dockerfile
+    env_file: apps/notification-service/.env
+    environment:
+      DB_HOST: postgres
+    entrypoint:
+      [
+        'node',
+        'node_modules/typeorm/cli.js',
+        'migration:run',
+        '-d',
+        'dist/apps/notification-service/src/database/data-source.js',
+      ]
