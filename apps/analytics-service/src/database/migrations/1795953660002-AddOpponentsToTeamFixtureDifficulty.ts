@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class AddOpponentsToTeamFixtureDifficulty1766083800000 implements MigrationInterface {
-  name = 'AddOpponentsToTeamFixtureDifficulty1766083800000';
+export class AddOpponentsToTeamFixtureDifficulty1795953660002 implements MigrationInterface {
+  name = 'AddOpponentsToTeamFixtureDifficulty1795953660002';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`

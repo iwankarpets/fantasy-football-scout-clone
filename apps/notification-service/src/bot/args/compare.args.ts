@@ -24,10 +24,10 @@ export function parseCompareNames(raw: string): ParsedCompareArgs {
   const names = splitNames(raw);
 
   if (names.length < MIN_PLAYERS || names.length > MAX_PLAYERS) {
-    return { ok: false, problem: `Нужно от ${MIN_PLAYERS} до ${MAX_PLAYERS} игроков.` };
+    return { ok: false, problem: `You need between ${MIN_PLAYERS} and ${MAX_PLAYERS} players.` };
   }
   if (names.some((name) => name.length < MIN_NAME_LENGTH)) {
-    return { ok: false, problem: 'Каждое имя должно быть не короче двух символов.' };
+    return { ok: false, problem: 'Each name must be at least two characters long.' };
   }
   return { ok: true, names };
 }
