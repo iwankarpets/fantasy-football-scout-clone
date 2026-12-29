@@ -15,6 +15,8 @@ export const REDIS = Symbol('REDIS');
         const client = new Redis({
           host: config.getOrThrow<string>('redis.host'),
           port: config.getOrThrow<number>('redis.port'),
+          password: config.get<string>('redis.password'),
+          tls: config.get<object>('redis.tls'),
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
         });
