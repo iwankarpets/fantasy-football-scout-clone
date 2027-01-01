@@ -16,4 +16,4 @@ if [[ "$ACTIVE_PROJECT" != "$PROJECT_ID" ]]; then
   echo "Switch configuration (gcloud config configurations activate ffs) or set PROJECT_ID."
   exit 1
 fi
-echo "Project: $PROJECT_ID   Region: $REGION   Database: $SQL_INSTANCE"
+echo "Project: $PROJECT_ID   Region: $REGION   Database: $SQL_INSTANCE" 
