@@ -1,0 +1,14 @@
+{
+  "displayName": "ffs: application log errors",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "error in service logs",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND (jsonPayload.level=\"error\" OR textPayload:\"ERROR\")"
+      }
+    }
+  ],
+  "alertStrategy": { "notificationRateLimit": { "period": "3600s" } },
+  "notificationChannels": ["projects/PROJECT_ID/notificationChannels/ID"]
+}

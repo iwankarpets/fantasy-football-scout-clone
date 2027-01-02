@@ -1,0 +1,17 @@
+{
+  "displayName": "ffs: Cloud SQL disk usage over 80%",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "disk utilization > 0.8",
+      "conditionThreshold": {
+        "filter": "metric.type=\"cloudsql.googleapis.com/database/disk/utilization\" AND resource.type=\"cloudsql_database\"",
+        "aggregations": [{ "alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_MEAN" }],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0.8,
+        "duration": "600s"
+      }
+    }
+  ],
+  "notificationChannels": ["projects/PROJECT_ID/notificationChannels/ID"]
+}
